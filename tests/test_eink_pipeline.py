@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 from PIL import Image
@@ -1511,7 +1512,8 @@ def test_ui_preview_save_and_export_carry_the_same_inputs(tmp_path, fit):
     for start, end in (
         ("    function einkSpec() {", "    async function einkSavePlaylist()"),
         ("    async function einkSavePlaylist() {", "    let einkCardPlaylistId"),
-        ("    async function einkPreview() {", "    async function einkExport(write)"),
+        ("    function einkUseForCard(id) {", "    async function einkDeletePlaylist(id, name)"),
+        ("    function einkPreviewCaptionHtml() {", "    async function einkExport(write)"),
         ("    async function einkExport(write) {", "    function toggleGallery()"),
     ):
         functions.append(ui[ui.index(start) : ui.index(end, ui.index(start))])
@@ -1533,15 +1535,40 @@ const controls = {
   'ek-target': {value: 'gooddisplay-315-diy'},
   'ek-dither': {value: 'atkinson'}, 'ek-fitmode': {value: selectedFit},
   'ek-plname': {value: 'Input parity'}, 'ek-interval': {value: 'daily'},
-  'ek-path': {value: '/fixture/card'},
+  'ek-path': {value: '/fixture/card', focus() {}},
   'ek-out': {innerHTML: '', insertAdjacentHTML() {}}, 'ek-status': {},
 };
+let ekClearClick = null;
+const ekUsing = {
+  _html: '',
+  get innerHTML() { return this._html; },
+  set innerHTML(v) { this._html = v; },
+  set textContent(v) { this._html = v; },
+};
+const ekPreviewCaptionRe = /<div class="sub" id="ek-preview-caption"[^>]*>[\\s\\S]*?<\\/div>/;
 const document = {
-  getElementById: id => controls[id] || null,
+  getElementById: id => {
+    if (id === 'ek-using') return ekUsing;
+    if (id === 'ek-clear') {
+      return {addEventListener: (type, fn) => { if (type === 'click') ekClearClick = fn; }};
+    }
+    if (controls[id]) return controls[id];
+    if (id === "ek-preview-caption" && ekPreviewCaptionRe.test(controls["ek-out"].innerHTML)) {
+      return {
+        set innerHTML(v) {
+          controls["ek-out"].innerHTML = controls["ek-out"].innerHTML.replace(
+            ekPreviewCaptionRe,
+            `<div class="sub" id="ek-preview-caption" style="margin-top:10px">${v}</div>`
+          );
+        },
+      };
+    }
+    return null;
+  },
   querySelectorAll: selector => selector === ".ek-fam" ? [{value: "shape:round"}, {value: ""}] : [],
 };
 const calls = [];
-let einkLastPreview, einkCardPlaylistId = "fixture/playlist";
+let einkLastPreview, einkCardPlaylistId = null;
 const messages = [];
 const toast = message => messages.push(message);
 const einkLoadPlaylists = async () => {};
@@ -1563,10 +1590,20 @@ const fetch = async (url, options) => {
         + """
 (async () => {
   await einkPreview();
-  const previewHTML = controls['ek-out'].innerHTML;
+  const previewNoSavedFeedHTML = controls['ek-out'].innerHTML;
+  einkUseForCard('fixture/playlist');
+  const previewWithSavedFeedHTML = controls['ek-out'].innerHTML;
+  ekClearClick({preventDefault() {}});
+  const previewAfterClearHTML = controls['ek-out'].innerHTML;
+  einkCardPlaylistId = "fixture/playlist";
   await einkSavePlaylist();
   await einkExport(false);
-  console.log(JSON.stringify({calls, previewHTML}));
+  console.log(JSON.stringify({
+    calls,
+    previewNoSavedFeedHTML,
+    previewWithSavedFeedHTML,
+    previewAfterClearHTML,
+  }));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """,
         encoding="utf-8",
@@ -1606,7 +1643,22 @@ const fetch = async (url, options) => {
     from html import unescape
     from urllib.parse import parse_qs, urlsplit
 
-    html = observed["previewHTML"]
+    parity_caption = "same fit, range compression and dither as the card"
+    disclosure = (
+        "Preview uses the filter and render controls above — card export will use saved feed"
+    )
+    no_feed_html = observed["previewNoSavedFeedHTML"]
+    assert parity_caption in no_feed_html
+    assert disclosure not in no_feed_html
+    saved_feed_html = observed["previewWithSavedFeedHTML"]
+    assert disclosure in saved_feed_html
+    assert "<strong>fixture/playlist</strong>" in saved_feed_html
+    assert parity_caption not in saved_feed_html
+    cleared_html = observed["previewAfterClearHTML"]
+    assert parity_caption in cleared_html
+    assert disclosure not in cleared_html
+
+    html = no_feed_html
     image_url = unescape(html.split('src="', 1)[1].split('"', 1)[0])
     assert urlsplit(image_url).path == "/works/fixture%2Fwork/eink_preview"
     params = parse_qs(urlsplit(image_url).query)
@@ -1757,8 +1809,88 @@ def test_operator_ui_export_write_flag_and_saved_feed_clearing():
         "ev.preventDefault(); einkCardPlaylistId = null;" in ui
     ), "the 'use filters instead' clear link must drop the saved-feed choice"
     assert (
-        "if (einkCardPlaylistId === id) einkCardPlaylistId = null;" in ui
+        'getElementById("ek-clear")' in ui and "einkUpdatePreviewCaption();" in ui
+    ), "ek-clear must restore the preview caption after clearing the saved feed"
+    assert "if (einkCardPlaylistId === id)" in ui and (
+        "einkCardPlaylistId = null;" in ui.split("einkDeletePlaylist", 1)[1]
     ), "deleting the chosen saved feed must clear it from export, not send a stale id"
+    assert (
+        "einkUpdatePreviewCaption();"
+        in ui.split("einkDeletePlaylist", 1)[1].split("einkLoadPlaylists", 1)[0]
+    ), "deleting the active saved feed must restore the preview caption"
+
+
+def test_operator_ui_preview_caption_conditional_on_saved_feed():
+    """Preview caption must disclose saved-feed vs card export, not claim parity.
+
+    ``test_ui_preview_save_and_export_carry_the_same_inputs`` executes the
+    harness; this locks the ``einkPreviewCaptionHtml`` branch on
+    ``einkCardPlaylistId``. Returning only the parity string (the pre-#925
+    bug) must fail both tests.
+    """
+    from fine_art_archive.api.main import UI_FILE
+
+    ui = UI_FILE.read_text()
+    start = ui.index("    function einkPreviewCaptionHtml() {")
+    end = ui.index("    function einkUpdatePreviewCaption()", start)
+    caption_fn = ui[start:end]
+    assert (
+        "if (einkCardPlaylistId)" in caption_fn
+    ), "preview caption must branch when a saved feed drives the card"
+    assert "card export will use saved feed" in caption_fn
+    assert "same fit, range compression and dither as the card" in caption_fn
+    assert "einkPreviewCaptionHtml()" in ui.split("einkUpdatePreviewCaption", 1)[1]
+
+
+def test_ui_preview_caption_deliberate_break_and_restore():
+    """einkPreviewCaptionHtml must branch on einkCardPlaylistId (issue #925).
+
+    Returning only the parity caption string — the pre-#925 bug — must fail the
+    UI harness and the static caption guard. This test runs that loop without
+    leaving a break in the tree.
+    """
+    from fine_art_archive.api.main import UI_FILE
+
+    text = UI_FILE.read_text(encoding="utf-8")
+    start = text.index("    function einkPreviewCaptionHtml() {")
+    end = text.index("    function einkUpdatePreviewCaption()", start)
+    broken_fn = (
+        "    function einkPreviewCaptionHtml() {\n"
+        "      return `Rendered as the panel would show it — same fit, range "
+        "compression and dither as the card:`;\n"
+        "    }\n\n"
+    )
+    pytest_args = (
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests/test_eink_pipeline.py",
+        "-k",
+        "ui_preview_save_and_export or preview_caption_conditional",
+        "--no-cov",
+        "-q",
+        "-o",
+        "addopts=",
+    )
+
+    baseline = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+
+    try:
+        UI_FILE.write_text(text[:start] + broken_fn + text[end:], encoding="utf-8")
+        failure = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+        assert failure.returncode != 0, "expected harness failures after caption break"
+        combined = failure.stdout + failure.stderr
+        assert " failed" in combined
+        assert (
+            "preview_caption_conditional_on_saved_feed" in combined
+            or "card export will use saved feed" in combined
+        )
+    finally:
+        UI_FILE.write_text(text, encoding="utf-8")
+
+    restored = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+    assert restored.returncode == 0, restored.stdout + restored.stderr
 
 
 def test_operator_ui_discloses_estimated_palette_on_export():
@@ -2174,6 +2306,10 @@ def test_ui_preview_counts_match_the_production_mixed_master_response(
     assert [item["has_master"] for item in body["items"]] == list(masters[:sample])
 
     ui = UI_FILE.read_text()
+    caption_start = ui.index("    function einkPreviewCaptionHtml() {")
+    caption_function = ui[
+        caption_start : ui.index("    async function einkPreview()", caption_start)
+    ]
     start = ui.index("    async function einkPreview() {")
     preview_function = ui[start : ui.index("    async function einkExport(write)", start)]
     runner = tmp_path / "production-preview-counts.cjs"
@@ -2187,11 +2323,12 @@ const controls = {
   'ek-out': {innerHTML: ''},
 };
 const document = {getElementById: id => controls[id] || null};
-let einkLastPreview;
+let einkLastPreview, einkCardPlaylistId = null;
 const einkSpec = () => ({sort: 'title'});
 const einkEsc = value => String(value);
 const fetch = async () => ({ok: true, json: async () => response});
 """
+        + caption_function
         + preview_function
         + """
 einkPreview().then(() => {
@@ -2253,6 +2390,7 @@ def test_ui_count_consumers_do_not_treat_the_sample_as_delivered(tmp_path, selec
     ui = UI_FILE.read_text()
     functions = []
     for start, end in (
+        ("    function einkPreviewCaptionHtml() {", "    async function einkPreview()"),
         ("    async function einkPreview() {", "    async function einkExport(write)"),
         ("    async function einkExport(write) {", "    function toggleGallery()"),
     ):
