@@ -295,6 +295,9 @@ def test_source_year_named_filters_require_resolver_not_raw_year_field():
     sc = {"year": None, "year_min": 1565, "year_max": 1568}
     assert parse_year(source_year(sc)) == 1565
     assert parse_year(sc.get("year")) is None
+    rows = [("bounds-null", sc)]
+    result = build(rows, PlaylistSpec(periods=["renaissance"]))
+    assert result.work_ids == ["bounds-null"]
 
 
 def test_source_year_bounds_only_work_matches_period_and_year_filters():
