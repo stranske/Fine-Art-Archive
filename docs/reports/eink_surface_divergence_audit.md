@@ -59,7 +59,7 @@ on each surface (`playlist.py:142`).
 
 | Row | Surface | Precedence and evidence | Disposition |
 |---|---|---|---|
-| S1 | `einkPreview` (UI, `index.html:3292`) → `POST /eink/playlist/preview` plus per-work `GET /works/{id}/eink_preview` images | Uses only the current filter controls (`einkSpec()`, `ek-target`, `ek-dither`, `ek-fitmode`). It never sends `einkCardPlaylistId`, so choosing a saved feed for the card does not change what preview selects or renders. | needs-investigation |
+| S1 | `einkPreview` (UI, `index.html:3292`) → `POST /eink/playlist/preview` plus per-work `GET /works/{id}/eink_preview` images | Uses only the current filter controls (`einkSpec()`, `ek-target`, `ek-dither`, `ek-fitmode`). It never sends `einkCardPlaylistId`, so choosing a saved feed for the card does not change what preview selects or renders. The preview caption discloses that split when a saved feed is chosen (`einkPreviewCaptionHtml`, `index.html`). | implemented |
 | S2 | `einkUseForCard` (UI, `index.html:3270`) → `einkExport` (`index.html:3366`) → `POST /eink/playlist/export` with `playlist_id` | Saved wins: `main.py:961` replaces inline spec, target and dither with the saved playlist's, and fit with `pl.fit`. Covered by `test_export_saved_playlist_overrides_inline_target_dither_fit`. | already-correct |
 | S3 | Inline export (no `playlist_id`) | Inline spec/target/dither/fit win. Covered by `test_export_inline_spec_target_dither_fit_without_playlist_id`. | already-correct |
 | S4 | Saved/served feed (`_resolve_playlist`, `_render_feed_image`, `main.py:2272`) | Stored spec re-runs live on every request; rendering uses saved target/dither/fit only. No inline or preview input can override it. | already-correct |
@@ -77,11 +77,12 @@ Two UI statements pull in opposite directions once a saved feed is chosen:
   which is false in that state: preview still renders the filter controls'
   selection with the controls' fit/dither, not the saved feed's.
 
-Classification: the banner is `already-correct` for export (S2); the caption
-over-claims parity for preview, so S1 stays `needs-investigation` — the fix
-(caption wording, preview honouring the saved feed, or disabling preview in
-that state) is a product decision, not made here. No code is changed by this
-classification.
+Classification: the banner is `already-correct` for export (S2). S1-C1
+implemented the caption disclosure (`einkPreviewCaptionHtml` / `#883`,
+issue #925): parity wording only when no saved feed drives the card;
+otherwise the caption names the saved feed and states that preview uses
+current controls. Locked by
+`test_ui_preview_save_and_export_carry_the_same_inputs`.
 
 ### Dedup and publication boundary
 
@@ -118,23 +119,12 @@ stranske/Fine-Art-Archive --json number,title,state,body` readbacks confirmed
 | #188 duplicated primitives | CLOSED | Unrelated algorithm divergence |
 
 **Durable tracked disposition S1-C1 (under #883, in this report):**
-`needs-investigation`, unimplemented, awaiting separate publication approval.
-None of #825/#826/#827 covers saved settings never reaching preview. Do not
-represent closed #883 as an open implementation owner. The concrete candidate
-is: clarify the preview caption when `einkCardPlaylistId` is set, stating that
-preview uses current filters/render controls while card export uses the saved
-feed. Keep saved-export precedence and selection unchanged. Acceptance would
-execute the existing Node UI harness with conflicting saved/current settings,
-assert the disclosure in the saved-feed state and the normal caption after
-clearing it, and deliberately remove the conditional disclosure to obtain a
-failing assertion followed by a restored pass. That candidate does not include
-changing preview selection, evidence persistence, target calibration, counts,
-or physical transport. This stable S1-C1 entry is the scoped proposal and
-handoff for separate approval; no new issue, implementation, or external
-follow-up publication is authorized or created here. #805's explicit
-publication boundary remains in force; its later report-only clarification is
-not treated as approval of this newly scoped instance. Physical-panel
-acceptance remains unclaimed.
+`implemented` (issue #925). Preview caption disclosure when
+`einkCardPlaylistId` is set; parity caption when cleared (`ek-clear` calls
+`einkUpdatePreviewCaption`). Verified by
+`test_ui_preview_save_and_export_carry_the_same_inputs` (Node UI harness).
+Preview selection, export `playlist_id` precedence, and request bodies are
+unchanged. Physical-panel acceptance remains unclaimed.
 
 ## Test layers (what each cited test actually checks)
 

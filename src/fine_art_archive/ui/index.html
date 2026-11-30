@@ -3275,6 +3275,7 @@
         banner.innerHTML = `Card uses saved feed <strong>${einkEsc(id)}</strong> — filters above are ignored. <a href="#" id="ek-clear">use filters instead</a>`;
         document.getElementById("ek-clear")?.addEventListener("click", (ev) => {
           ev.preventDefault(); einkCardPlaylistId = null; banner.textContent = "";
+          einkUpdatePreviewCaption();
         });
       }
       const el = document.getElementById("ek-path");
@@ -3287,6 +3288,18 @@
       if (!r.ok) { toast(`delete failed (${r.status})`); return; }
       if (einkCardPlaylistId === id) einkCardPlaylistId = null;
       await einkLoadPlaylists();
+    }
+
+    function einkPreviewCaptionHtml() {
+      if (einkCardPlaylistId) {
+        return `Preview uses the filter and render controls above — card export will use saved feed <strong>${einkEsc(einkCardPlaylistId)}</strong>:`;
+      }
+      return `Rendered as the panel would show it — same fit, range compression and dither as the card:`;
+    }
+
+    function einkUpdatePreviewCaption() {
+      const el = document.getElementById("ek-preview-caption");
+      if (el) el.innerHTML = einkPreviewCaptionHtml();
     }
 
     async function einkPreview() {
@@ -3348,8 +3361,7 @@
         ${targetEvidence}
         ${covTxt}
         ${diagTxt}
-        <div class="sub" style="margin-top:10px">Rendered as the panel would show it —
-          same fit, range compression and dither as the card:</div>
+        <div class="sub" id="ek-preview-caption" style="margin-top:10px">${einkPreviewCaptionHtml()}</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:8px">
           ${d.items.map((i, n) => `
             <figure style="margin:0">

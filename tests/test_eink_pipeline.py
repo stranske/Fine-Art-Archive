@@ -1441,7 +1441,7 @@ def test_ui_preview_save_and_export_carry_the_same_inputs(tmp_path, fit):
     for start, end in (
         ("    function einkSpec() {", "    async function einkSavePlaylist()"),
         ("    async function einkSavePlaylist() {", "    let einkCardPlaylistId"),
-        ("    async function einkPreview() {", "    async function einkExport(write)"),
+        ("    function einkPreviewCaptionHtml() {", "    async function einkExport(write)"),
         ("    async function einkExport(write) {", "    function toggleGallery()"),
     ):
         functions.append(ui[ui.index(start) : ui.index(end, ui.index(start))])
@@ -1466,8 +1466,22 @@ const controls = {
   'ek-path': {value: '/fixture/card'},
   'ek-out': {innerHTML: '', insertAdjacentHTML() {}}, 'ek-status': {},
 };
+const ekPreviewCaptionRe = /<div class="sub" id="ek-preview-caption"[^>]*>[\\s\\S]*?<\\/div>/;
 const document = {
-  getElementById: id => controls[id] || null,
+  getElementById: id => {
+    if (controls[id]) return controls[id];
+    if (id === "ek-preview-caption" && ekPreviewCaptionRe.test(controls["ek-out"].innerHTML)) {
+      return {
+        set innerHTML(v) {
+          controls["ek-out"].innerHTML = controls["ek-out"].innerHTML.replace(
+            ekPreviewCaptionRe,
+            `<div class="sub" id="ek-preview-caption" style="margin-top:10px">${v}</div>`
+          );
+        },
+      };
+    }
+    return null;
+  },
   querySelectorAll: selector => selector === ".ek-fam" ? [{value: "shape:round"}, {value: ""}] : [],
 };
 const calls = [];
@@ -1493,10 +1507,14 @@ const fetch = async (url, options) => {
         + """
 (async () => {
   await einkPreview();
-  const previewHTML = controls['ek-out'].innerHTML;
+  const previewWithSavedFeedHTML = controls['ek-out'].innerHTML;
+  einkCardPlaylistId = null;
+  einkUpdatePreviewCaption();
+  const previewAfterClearHTML = controls['ek-out'].innerHTML;
+  einkCardPlaylistId = "fixture/playlist";
   await einkSavePlaylist();
   await einkExport(false);
-  console.log(JSON.stringify({calls, previewHTML}));
+  console.log(JSON.stringify({calls, previewWithSavedFeedHTML, previewAfterClearHTML}));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """,
         encoding="utf-8",
@@ -1536,7 +1554,22 @@ const fetch = async (url, options) => {
     from html import unescape
     from urllib.parse import parse_qs, urlsplit
 
-    html = observed["previewHTML"]
+    parity_caption = "same fit, range compression and dither as the card"
+    saved_feed_html = observed["previewWithSavedFeedHTML"]
+    assert (
+        "Preview uses the filter and render controls above — card export will use saved feed"
+        in saved_feed_html
+    )
+    assert "<strong>fixture/playlist</strong>" in saved_feed_html
+    assert parity_caption not in saved_feed_html
+    cleared_html = observed["previewAfterClearHTML"]
+    assert parity_caption in cleared_html
+    assert (
+        "Preview uses the filter and render controls above — card export will use saved feed"
+        not in cleared_html
+    )
+
+    html = saved_feed_html
     image_url = unescape(html.split('src="', 1)[1].split('"', 1)[0])
     assert urlsplit(image_url).path == "/works/fixture%2Fwork/eink_preview"
     params = parse_qs(urlsplit(image_url).query)
