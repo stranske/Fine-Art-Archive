@@ -611,6 +611,34 @@ def test_bounds_only_year_min_appears_in_saved_feed_item_metadata(client, archiv
     assert item["year"] == 1565
 
 
+def test_bounds_only_year_min_appears_in_preview_item_metadata(client, archive):
+    """year_min without free-text year must reach preview captions (#924)."""
+    work_id = "ddd4444-bounds-only-preview"
+    directory = archive / work_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "meta.json").write_text(
+        json.dumps(
+            {
+                "work_id": work_id,
+                "title": "Tower of Babel",
+                "artist": {"name": "A Painter"},
+                "year": None,
+                "year_min": 1565,
+                "year_max": 1568,
+                "subject": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    Image.new("RGB", (80, 60), (30, 60, 90)).save(directory / "master.jpeg", "JPEG")
+    api_main._sidecars_cache = None
+
+    preview = client.post("/eink/playlist/preview", json={"spec": {}, "sample": 10})
+    assert preview.status_code == 200, preview.text
+    item = next(row for row in preview.json()["items"] if row["work_id"] == work_id)
+    assert item["year"] == 1565
+
+
 # ---------------------------------------------------------------------------------------------
 # Indexed access and unknown playlists.
 # ---------------------------------------------------------------------------------------------
