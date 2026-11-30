@@ -769,7 +769,6 @@ from fine_art_archive.eink import (  # noqa: E402
     PlaylistStore,
     SavedPlaylist,
     build_manifest,
-    discover_facets,
     item_etag,
     rotation_index,
     slugify,

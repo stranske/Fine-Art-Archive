@@ -129,9 +129,7 @@ def source_year(meta: dict[str, Any]) -> Any:
     elif isinstance(year, str):
         if year.strip():
             return year
-    elif isinstance(year, (int, float)) and not isinstance(year, bool):
-        return year
-    elif year:
+    elif (isinstance(year, (int, float)) and not isinstance(year, bool)) or year:
         return year
     ymin = meta.get("year_min")
     if ymin is not None:
