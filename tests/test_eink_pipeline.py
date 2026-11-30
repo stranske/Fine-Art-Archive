@@ -1497,7 +1497,7 @@ const document = {
   querySelectorAll: selector => selector === ".ek-fam" ? [{value: "shape:round"}, {value: ""}] : [],
 };
 const calls = [];
-let einkLastPreview, einkCardPlaylistId = "fixture/playlist";
+let einkLastPreview, einkCardPlaylistId = null;
 const messages = [];
 const toast = message => messages.push(message);
 const einkLoadPlaylists = async () => {};
@@ -1519,14 +1519,20 @@ const fetch = async (url, options) => {
         + """
 (async () => {
   await einkPreview();
-  const previewWithSavedFeedHTML = controls['ek-out'].innerHTML;
+  const previewNoSavedFeedHTML = controls['ek-out'].innerHTML;
   einkUseForCard('fixture/playlist');
+  const previewWithSavedFeedHTML = controls['ek-out'].innerHTML;
   ekClearClick({preventDefault() {}});
   const previewAfterClearHTML = controls['ek-out'].innerHTML;
   einkCardPlaylistId = "fixture/playlist";
   await einkSavePlaylist();
   await einkExport(false);
-  console.log(JSON.stringify({calls, previewWithSavedFeedHTML, previewAfterClearHTML}));
+  console.log(JSON.stringify({
+    calls,
+    previewNoSavedFeedHTML,
+    previewWithSavedFeedHTML,
+    previewAfterClearHTML,
+  }));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """,
         encoding="utf-8",
@@ -1567,21 +1573,21 @@ const fetch = async (url, options) => {
     from urllib.parse import parse_qs, urlsplit
 
     parity_caption = "same fit, range compression and dither as the card"
-    saved_feed_html = observed["previewWithSavedFeedHTML"]
-    assert (
+    disclosure = (
         "Preview uses the filter and render controls above — card export will use saved feed"
-        in saved_feed_html
     )
+    no_feed_html = observed["previewNoSavedFeedHTML"]
+    assert parity_caption in no_feed_html
+    assert disclosure not in no_feed_html
+    saved_feed_html = observed["previewWithSavedFeedHTML"]
+    assert disclosure in saved_feed_html
     assert "<strong>fixture/playlist</strong>" in saved_feed_html
     assert parity_caption not in saved_feed_html
     cleared_html = observed["previewAfterClearHTML"]
     assert parity_caption in cleared_html
-    assert (
-        "Preview uses the filter and render controls above — card export will use saved feed"
-        not in cleared_html
-    )
+    assert disclosure not in cleared_html
 
-    html = saved_feed_html
+    html = no_feed_html
     image_url = unescape(html.split('src="', 1)[1].split('"', 1)[0])
     assert urlsplit(image_url).path == "/works/fixture%2Fwork/eink_preview"
     params = parse_qs(urlsplit(image_url).query)
