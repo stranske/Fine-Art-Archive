@@ -73,8 +73,7 @@ Two UI statements pull in opposite directions once a saved feed is chosen:
 - The `einkUseForCard` banner (`index.html:3275`) correctly states the
   export-side truth: "Card uses saved feed … — filters above are ignored."
 - Before #925, the preview caption (`index.html` via
-  `einkPreviewCaptionHtml`) stated "Rendered as the panel would show it — same
-  fit, range compression and dither as the card", which was false in that state:
+  `einkPreviewCaptionHtml`) stated "Rendered as the panel would show it — same fit, range compression and dither as the card", which was false in that state:
   preview still renders the filter controls' selection with the controls'
   fit/dither, not the saved feed's.
 
