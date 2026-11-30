@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 from PIL import Image
@@ -1769,6 +1770,57 @@ def test_operator_ui_preview_caption_conditional_on_saved_feed():
     assert "card export will use saved feed" in caption_fn
     assert "same fit, range compression and dither as the card" in caption_fn
     assert "einkPreviewCaptionHtml()" in ui.split("einkUpdatePreviewCaption", 1)[1]
+
+
+def test_ui_preview_caption_deliberate_break_and_restore():
+    """einkPreviewCaptionHtml must branch on einkCardPlaylistId (issue #925).
+
+    Returning only the parity caption string — the pre-#925 bug — must fail the
+    UI harness and the static caption guard. This test runs that loop without
+    leaving a break in the tree.
+    """
+    from fine_art_archive.api.main import UI_FILE
+
+    text = UI_FILE.read_text(encoding="utf-8")
+    start = text.index("    function einkPreviewCaptionHtml() {")
+    end = text.index("    function einkUpdatePreviewCaption()", start)
+    broken_fn = (
+        "    function einkPreviewCaptionHtml() {\n"
+        "      return `Rendered as the panel would show it — same fit, range "
+        "compression and dither as the card:`;\n"
+        "    }\n\n"
+    )
+    pytest_args = (
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests/test_eink_pipeline.py",
+        "-k",
+        "ui_preview_save_and_export or preview_caption_conditional",
+        "--no-cov",
+        "-q",
+        "-o",
+        "addopts=",
+    )
+
+    baseline = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+
+    try:
+        UI_FILE.write_text(text[:start] + broken_fn + text[end:], encoding="utf-8")
+        failure = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+        assert failure.returncode != 0, "expected harness failures after caption break"
+        combined = failure.stdout + failure.stderr
+        assert " failed" in combined
+        assert (
+            "preview_caption_conditional_on_saved_feed" in combined
+            or "card export will use saved feed" in combined
+        )
+    finally:
+        UI_FILE.write_text(text, encoding="utf-8")
+
+    restored = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+    assert restored.returncode == 0, restored.stdout + restored.stderr
 
 
 def test_operator_ui_discloses_estimated_palette_on_export():
