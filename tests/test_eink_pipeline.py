@@ -2137,6 +2137,10 @@ def test_ui_preview_counts_match_the_production_mixed_master_response(
     assert [item["has_master"] for item in body["items"]] == list(masters[:sample])
 
     ui = UI_FILE.read_text()
+    caption_start = ui.index("    function einkPreviewCaptionHtml() {")
+    caption_function = ui[
+        caption_start : ui.index("    async function einkPreview()", caption_start)
+    ]
     start = ui.index("    async function einkPreview() {")
     preview_function = ui[start : ui.index("    async function einkExport(write)", start)]
     runner = tmp_path / "production-preview-counts.cjs"
@@ -2150,11 +2154,12 @@ const controls = {
   'ek-out': {innerHTML: ''},
 };
 const document = {getElementById: id => controls[id] || null};
-let einkLastPreview;
+let einkLastPreview, einkCardPlaylistId = null;
 const einkSpec = () => ({sort: 'title'});
 const einkEsc = value => String(value);
 const fetch = async () => ({ok: true, json: async () => response});
 """
+        + caption_function
         + preview_function
         + """
 einkPreview().then(() => {
@@ -2216,6 +2221,7 @@ def test_ui_count_consumers_do_not_treat_the_sample_as_delivered(tmp_path, selec
     ui = UI_FILE.read_text()
     functions = []
     for start, end in (
+        ("    function einkPreviewCaptionHtml() {", "    async function einkPreview()"),
         ("    async function einkPreview() {", "    async function einkExport(write)"),
         ("    async function einkExport(write) {", "    function toggleGallery()"),
     ):
