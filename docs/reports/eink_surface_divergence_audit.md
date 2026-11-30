@@ -72,10 +72,11 @@ Two UI statements pull in opposite directions once a saved feed is chosen:
 
 - The `einkUseForCard` banner (`index.html:3275`) correctly states the
   export-side truth: "Card uses saved feed … — filters above are ignored."
-- The preview caption (`index.html:3351`) states "Rendered as the panel
-  would show it — same fit, range compression and dither as the card",
-  which is false in that state: preview still renders the filter controls'
-  selection with the controls' fit/dither, not the saved feed's.
+- Before #925, the preview caption (`index.html` via
+  `einkPreviewCaptionHtml`) stated "Rendered as the panel would show it — same
+  fit, range compression and dither as the card", which was false in that state:
+  preview still renders the filter controls' selection with the controls'
+  fit/dither, not the saved feed's.
 
 Classification: the banner is `already-correct` for export (S2). S1-C1
 implemented the caption disclosure (`einkPreviewCaptionHtml` / `#883`,
@@ -122,15 +123,18 @@ stranske/Fine-Art-Archive --json number,title,state,body` readbacks confirmed
 `implemented` (issue #925). Preview caption disclosure when
 `einkCardPlaylistId` is set; parity caption when cleared (`ek-clear` calls
 `einkUpdatePreviewCaption`). Verified by
-`test_ui_preview_save_and_export_carry_the_same_inputs` (Node UI harness).
-Preview selection, export `playlist_id` precedence, and request bodies are
-unchanged. Physical-panel acceptance remains unclaimed.
+`test_ui_preview_save_and_export_carry_the_same_inputs` (Node UI harness) and
+`test_ui_preview_caption_deliberate_break_and_restore` (in-tree
+GREEN/RED/RESTORED loop on `einkPreviewCaptionHtml`). Preview selection, export
+`playlist_id` precedence, and request bodies are unchanged. Physical-panel
+acceptance remains unclaimed.
 
 ## Test layers (what each cited test actually checks)
 
 | Retained test | Verified layer and limits |
 | --- | --- |
-| `test_ui_preview_save_and_export_carry_the_same_inputs` in `tests/test_eink_pipeline.py` | Node executes checked-in UI producers with DOM/network stubs for four fit values. Checks request bodies, saved interval and generated preview-image URL. Does not execute a browser, backend selection, rendering or device delivery. |
+| `test_ui_preview_save_and_export_carry_the_same_inputs` in `tests/test_eink_pipeline.py` | Node executes checked-in UI producers with DOM/network stubs for four fit values. Checks request bodies, saved interval, preview caption disclosure/parity states, and generated preview-image URL. Does not execute a browser, backend selection, rendering or device delivery. |
+| `test_ui_preview_caption_deliberate_break_and_restore` in `tests/test_eink_pipeline.py` | Temporarily replaces `einkPreviewCaptionHtml` with the pre-#925 unconditional parity return, expects harness/static caption failures, restores source bytes. Does not execute a browser or backend. |
 | `test_enumerated_eink_surface_inputs_match_backend_signatures` in `tests/test_eink_pipeline.py` | Inspects explicit function parameters and model/dataclass fields. Does not enumerate implicit archive/environment inputs or headers read through `request`, and does not prove behavioral parity. |
 | `test_export_inline_spec_target_dither_fit_without_playlist_id` in `tests/test_eink_feed_endpoints.py` | Exercises the production endpoint and SD writer with temporary masters. Checks a non-default inline target, manifest dither/fit and complete selected-ID membership, excluding a distinguishable work through its tag. |
 | `test_export_saved_playlist_overrides_inline_target_dither_fit` in `tests/test_eink_feed_endpoints.py` | Exercises saved-playlist precedence through the production endpoint and SD writer. Conflicting saved/inline tag filters select different IDs; checks complete delivered manifest membership and saved target/dither/fit. |

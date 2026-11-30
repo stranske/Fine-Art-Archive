@@ -66,6 +66,7 @@ def test_audit_report_matrix_and_classification_are_reproducible():
     assert "same fit, range compression and dither as the card" in text
     for candidate in ("#825", "#826", "#827", "#883"):
         assert candidate in text
+    assert "test_ui_preview_caption_deliberate_break_and_restore" in text
 
     # Historical receipts are labelled historical, never current validation.
     assert "## Historical receipts (historical, not current validation)" in text
