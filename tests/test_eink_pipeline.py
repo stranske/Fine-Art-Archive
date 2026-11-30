@@ -1441,6 +1441,7 @@ def test_ui_preview_save_and_export_carry_the_same_inputs(tmp_path, fit):
     for start, end in (
         ("    function einkSpec() {", "    async function einkSavePlaylist()"),
         ("    async function einkSavePlaylist() {", "    let einkCardPlaylistId"),
+        ("    function einkUseForCard(id) {", "    async function einkDeletePlaylist(id, name)"),
         ("    function einkPreviewCaptionHtml() {", "    async function einkExport(write)"),
         ("    async function einkExport(write) {", "    function toggleGallery()"),
     ):
@@ -1463,12 +1464,23 @@ const controls = {
   'ek-target': {value: 'gooddisplay-315-diy'},
   'ek-dither': {value: 'atkinson'}, 'ek-fitmode': {value: selectedFit},
   'ek-plname': {value: 'Input parity'}, 'ek-interval': {value: 'daily'},
-  'ek-path': {value: '/fixture/card'},
+  'ek-path': {value: '/fixture/card', focus() {}},
   'ek-out': {innerHTML: '', insertAdjacentHTML() {}}, 'ek-status': {},
+};
+let ekClearClick = null;
+const ekUsing = {
+  _html: '',
+  get innerHTML() { return this._html; },
+  set innerHTML(v) { this._html = v; },
+  set textContent(v) { this._html = v; },
 };
 const ekPreviewCaptionRe = /<div class="sub" id="ek-preview-caption"[^>]*>[\\s\\S]*?<\\/div>/;
 const document = {
   getElementById: id => {
+    if (id === 'ek-using') return ekUsing;
+    if (id === 'ek-clear') {
+      return {addEventListener: (type, fn) => { if (type === 'click') ekClearClick = fn; }};
+    }
     if (controls[id]) return controls[id];
     if (id === "ek-preview-caption" && ekPreviewCaptionRe.test(controls["ek-out"].innerHTML)) {
       return {
@@ -1508,8 +1520,8 @@ const fetch = async (url, options) => {
 (async () => {
   await einkPreview();
   const previewWithSavedFeedHTML = controls['ek-out'].innerHTML;
-  einkCardPlaylistId = null;
-  einkUpdatePreviewCaption();
+  einkUseForCard('fixture/playlist');
+  ekClearClick({preventDefault() {}});
   const previewAfterClearHTML = controls['ek-out'].innerHTML;
   einkCardPlaylistId = "fixture/playlist";
   await einkSavePlaylist();
@@ -1720,8 +1732,15 @@ def test_operator_ui_export_write_flag_and_saved_feed_clearing():
         "ev.preventDefault(); einkCardPlaylistId = null;" in ui
     ), "the 'use filters instead' clear link must drop the saved-feed choice"
     assert (
-        "if (einkCardPlaylistId === id) einkCardPlaylistId = null;" in ui
+        'getElementById("ek-clear")' in ui and "einkUpdatePreviewCaption();" in ui
+    ), "ek-clear must restore the preview caption after clearing the saved feed"
+    assert "if (einkCardPlaylistId === id)" in ui and (
+        "einkCardPlaylistId = null;" in ui.split("einkDeletePlaylist", 1)[1]
     ), "deleting the chosen saved feed must clear it from export, not send a stale id"
+    assert (
+        "einkUpdatePreviewCaption();"
+        in ui.split("einkDeletePlaylist", 1)[1].split("einkLoadPlaylists", 1)[0]
+    ), "deleting the active saved feed must restore the preview caption"
 
 
 def test_operator_ui_discloses_estimated_palette_on_export():

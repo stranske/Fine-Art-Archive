@@ -3286,7 +3286,10 @@
       if (!confirm(`Delete the feed "${name}"?\n\nAny device pointed at its URL will stop updating.`)) return;
       const r = await fetch(`/eink/playlists/${encodeURIComponent(id)}`, { method: "DELETE" });
       if (!r.ok) { toast(`delete failed (${r.status})`); return; }
-      if (einkCardPlaylistId === id) einkCardPlaylistId = null;
+      if (einkCardPlaylistId === id) {
+        einkCardPlaylistId = null;
+        einkUpdatePreviewCaption();
+      }
       await einkLoadPlaylists();
     }
 
