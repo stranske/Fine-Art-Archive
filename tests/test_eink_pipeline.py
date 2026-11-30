@@ -35,7 +35,7 @@ from fine_art_archive.eink import (
     quantize,
 )
 from fine_art_archive.eink.palette import Palette
-from fine_art_archive.eink.playlist import _artist_of, parse_year
+from fine_art_archive.eink.playlist import _artist_of, parse_year, source_year
 from fine_art_archive.eink.targets import fit_to_target, render_for_target
 
 
@@ -270,6 +270,31 @@ def test_period_filter_and_missing_year_is_reported_not_hidden():
     res = build(rows, PlaylistSpec(periods=["golden-age"]))
     assert res.work_ids == ["in"]
     assert res.coverage["excluded_for_missing_metadata"]["no year"] == 1
+
+
+@pytest.mark.parametrize(
+    ("dates", "expected_parsed"),
+    [
+        ({"year": None, "year_min": 1563}, 1563),
+        ({"year_min": 1565, "year_max": 1568}, 1565),
+        ({"year": " ", "year_min": 1563}, 1563),
+        ({"year": 1563, "year_min": 1560}, 1563),
+        ({"year": " 1563 ", "year_min": 1560}, 1563),
+        ({"year": 0, "year_min": 1560}, 0),
+        ({"year": None, "year_min": None}, None),
+        ({"year_max": 1568}, None),
+    ],
+)
+def test_source_year_precedence_matches_build_manifest(dates: dict, expected_parsed: int | None):
+    """Resolver precedence must stay aligned with manifest row year (#924)."""
+    assert parse_year(source_year({"title": "Tower of Babel", **dates})) == expected_parsed
+
+
+def test_source_year_named_filters_require_resolver_not_raw_year_field():
+    """Reverting build() to parse_year(sc.get('year')) drops bounds-only works (#924)."""
+    sc = {"year": None, "year_min": 1565, "year_max": 1568}
+    assert parse_year(source_year(sc)) == 1565
+    assert parse_year(sc.get("year")) is None
 
 
 def test_source_year_bounds_only_work_matches_period_and_year_filters():
