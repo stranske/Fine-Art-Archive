@@ -1749,6 +1749,28 @@ def test_operator_ui_export_write_flag_and_saved_feed_clearing():
     ), "deleting the active saved feed must restore the preview caption"
 
 
+def test_operator_ui_preview_caption_conditional_on_saved_feed():
+    """Preview caption must disclose saved-feed vs card export, not claim parity.
+
+    ``test_ui_preview_save_and_export_carry_the_same_inputs`` executes the
+    harness; this locks the ``einkPreviewCaptionHtml`` branch on
+    ``einkCardPlaylistId``. Returning only the parity string (the pre-#925
+    bug) must fail both tests.
+    """
+    from fine_art_archive.api.main import UI_FILE
+
+    ui = UI_FILE.read_text()
+    start = ui.index("    function einkPreviewCaptionHtml() {")
+    end = ui.index("    function einkUpdatePreviewCaption()", start)
+    caption_fn = ui[start:end]
+    assert (
+        "if (einkCardPlaylistId)" in caption_fn
+    ), "preview caption must branch when a saved feed drives the card"
+    assert "card export will use saved feed" in caption_fn
+    assert "same fit, range compression and dither as the card" in caption_fn
+    assert "einkPreviewCaptionHtml()" in ui.split("einkUpdatePreviewCaption", 1)[1]
+
+
 def test_operator_ui_discloses_estimated_palette_on_export():
     """Export must warn when the palette is estimated, not measured.
 
