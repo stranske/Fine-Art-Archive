@@ -45,6 +45,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from fine_art_archive.api import store  # noqa: E402
+from fine_art_archive.eink.playlist import source_year  # noqa: E402
 
 #: The manifest columns, each with a live consumer. `store.list_works()` splats
 #: whole rows into its response, so every column here ships to the UI on every
@@ -118,7 +119,7 @@ def _row(work_id: str, meta: dict[str, Any]) -> dict[str, str]:
         "title": _text(meta.get("title")),
         "artist_name": _text(artist_name),
         "artist_wikidata_q": store.artist_qid(meta) or "",
-        "year": _text(meta.get("year")) or _text(meta.get("year_min")),
+        "year": _text(source_year(meta)),
         "medium": _text(meta.get("medium")),
         "n_variants": str(len(variants) if isinstance(variants, list) else 0),
     }

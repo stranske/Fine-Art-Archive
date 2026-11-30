@@ -833,7 +833,7 @@ def eink_playlist_preview(body: PlaylistIn) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
     by_id = dict(sidecars)
-    from fine_art_archive.eink.playlist import _artist_of, parse_year
+    from fine_art_archive.eink.playlist import _artist_of, parse_year, source_year
 
     items = []
     for wid in res.work_ids[: body.sample]:
@@ -842,7 +842,7 @@ def eink_playlist_preview(body: PlaylistIn) -> dict:
             "work_id": wid,
             "title": sc.get("title") or "",
             "artist": _artist_of(sc),
-            "year": parse_year(sc.get("year")),
+            "year": parse_year(source_year(sc)),
             "has_master": _eink_master(wid) is not None,
         }
         master = _eink_master(wid)
@@ -977,14 +977,14 @@ def eink_playlist_export(body: ExportIn) -> dict:
         raise HTTPException(400, str(exc)) from exc
 
     by_id = dict(sidecars)
-    from fine_art_archive.eink.playlist import _artist_of, parse_year
+    from fine_art_archive.eink.playlist import _artist_of, parse_year, source_year
 
     items = [
         _eink.ExportItem(
             work_id=wid,
             title=(by_id.get(wid) or {}).get("title") or "",
             artist=_artist_of(by_id.get(wid) or {}),
-            year=parse_year((by_id.get(wid) or {}).get("year")),
+            year=parse_year(source_year(by_id.get(wid) or {})),
         )
         for wid in res.work_ids
     ]
@@ -2242,7 +2242,7 @@ def _resolve_playlist(pl, sidecars: list[tuple[str, dict]] | None = None) -> lis
     except (KeyError, ValueError) as exc:
         raise HTTPException(400, f"playlist {pl.id}: {exc}") from exc
     by_id = dict(sidecars)
-    from fine_art_archive.eink.playlist import _artist_of, parse_year
+    from fine_art_archive.eink.playlist import _artist_of, parse_year, source_year
 
     out = []
     for wid in res.work_ids:
@@ -2256,7 +2256,7 @@ def _resolve_playlist(pl, sidecars: list[tuple[str, dict]] | None = None) -> lis
                 "work_id": wid,
                 "title": sc.get("title") or "",
                 "artist": _artist_of(sc),
-                "year": parse_year(sc.get("year")),
+                "year": parse_year(source_year(sc)),
             }
         )
     return out

@@ -45,6 +45,7 @@ from .playlist import (  # noqa: F401
     load_ratings,
     order_series_members,
     parse_year,
+    source_year,
 )
 from .sdcard import ExportItem, ExportReport, export  # noqa: F401
 from .targets import (  # noqa: F401
@@ -99,6 +100,7 @@ __all__ = [
     "order_series_members",
     "map_to_panel_range",
     "parse_year",
+    "source_year",
     "quantize",
     "render_for_target",
     "render_evidence",
