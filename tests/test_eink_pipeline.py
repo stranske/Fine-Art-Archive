@@ -27,6 +27,7 @@ from fine_art_archive.eink import (
     ExportItem,
     PlaylistSpec,
     build,
+    discover_facets,
     dither_error,
     export,
     get_palette,
@@ -35,7 +36,7 @@ from fine_art_archive.eink import (
     quantize,
 )
 from fine_art_archive.eink.palette import Palette
-from fine_art_archive.eink.playlist import _artist_of, parse_year
+from fine_art_archive.eink.playlist import _artist_of, parse_year, source_year
 from fine_art_archive.eink.targets import fit_to_target, render_for_target
 
 
@@ -153,25 +154,38 @@ def test_unknown_names_raise_rather_than_defaulting():
 
 
 # --------------------------------------------------------------- playlist ----
-def sidecar(wid, *, artist=None, canonical=None, year=None, genre=None, tags=(), title="T"):
+def sidecar(
+    wid,
+    *,
+    artist=None,
+    canonical=None,
+    year=None,
+    year_min=None,
+    year_max=None,
+    genre=None,
+    tags=(),
+    title="T",
+):
     a: dict = {}
     if artist:
         a["name"] = artist
     if canonical:
         a["canonical"] = canonical
-    return (
-        wid,
-        {
-            "work_id": wid,
-            "title": title,
-            "year": year,
-            "artist": a,
-            "subject": {
-                "genre": genre,
-                "content_tags": [{"id": t, "state": "proposed", "source": "x"} for t in tags],
-            },
+    body: dict = {
+        "work_id": wid,
+        "title": title,
+        "year": year,
+        "artist": a,
+        "subject": {
+            "genre": genre,
+            "content_tags": [{"id": t, "state": "proposed", "source": "x"} for t in tags],
         },
-    )
+    }
+    if year_min is not None:
+        body["year_min"] = year_min
+    if year_max is not None:
+        body["year_max"] = year_max
+    return (wid, body)
 
 
 def test_artist_canonical_is_a_record_not_a_string():
@@ -257,6 +271,63 @@ def test_period_filter_and_missing_year_is_reported_not_hidden():
     res = build(rows, PlaylistSpec(periods=["golden-age"]))
     assert res.work_ids == ["in"]
     assert res.coverage["excluded_for_missing_metadata"]["no year"] == 1
+
+
+@pytest.mark.parametrize(
+    ("dates", "expected_parsed"),
+    [
+        ({"year": None, "year_min": 1563}, 1563),
+        ({"year_min": 1565, "year_max": 1568}, 1565),
+        ({"year": " ", "year_min": 1563}, 1563),
+        ({"year": 1563, "year_min": 1560}, 1563),
+        ({"year": " 1563 ", "year_min": 1560}, 1563),
+        ({"year": 0, "year_min": 1560}, 0),
+        ({"year": None, "year_min": None}, None),
+        ({"year_max": 1568}, None),
+    ],
+)
+def test_source_year_precedence_matches_build_manifest(dates: dict, expected_parsed: int | None):
+    """Resolver precedence must stay aligned with manifest row year (#924)."""
+    assert parse_year(source_year({"title": "Tower of Babel", **dates})) == expected_parsed
+
+
+def test_source_year_named_filters_require_resolver_not_raw_year_field():
+    """Reverting build() to parse_year(sc.get('year')) drops bounds-only works (#924)."""
+    sc = {"year": None, "year_min": 1565, "year_max": 1568}
+    assert parse_year(source_year(sc)) == 1565
+    assert parse_year(sc.get("year")) is None
+    rows = [("bounds-null", sc)]
+    result = build(rows, PlaylistSpec(periods=["renaissance"]))
+    assert result.work_ids == ["bounds-null"]
+
+
+def test_source_year_bounds_only_work_matches_period_and_year_filters():
+    """Works dated only via year_min/year_max must filter like manifest browsing (#924)."""
+    rows = [
+        sidecar("bounds-null", year=None, year_min=1565, year_max=1568),
+        sidecar("bounds-ws", year="   ", year_min=1565, year_max=1568),
+        sidecar("undated", year=None),
+    ]
+    by_renaissance = build(rows, PlaylistSpec(periods=["renaissance"]))
+    assert "bounds-null" in by_renaissance.work_ids
+    assert "bounds-ws" in by_renaissance.work_ids
+    assert "undated" not in by_renaissance.work_ids
+    assert by_renaissance.coverage["excluded_for_missing_metadata"]["no year"] == 1
+
+    by_range = build(rows, PlaylistSpec(year_from=1560, year_to=1570))
+    assert set(by_range.work_ids) == {"bounds-null", "bounds-ws"}
+    assert by_range.coverage["excluded_for_missing_metadata"]["no year"] == 1
+
+
+def test_source_year_bounds_only_counts_in_facets_years_known():
+    rows = [
+        sidecar("bounds-only", year=None, year_min=1565, year_max=1568),
+        sidecar("undated", year=None),
+        sidecar("dated", year=1648),
+    ]
+    facets = discover_facets(rows)
+    assert facets["years_known"] == 2
+    assert facets["year_range"] == [1565, 1648]
 
 
 @pytest.mark.parametrize(
@@ -727,7 +798,6 @@ from fine_art_archive.eink import (  # noqa: E402
     PlaylistStore,
     SavedPlaylist,
     build_manifest,
-    discover_facets,
     item_etag,
     rotation_index,
     slugify,

@@ -116,6 +116,27 @@ def parse_year(value: Any) -> int | None:
     return None
 
 
+def source_year(meta: dict[str, Any]) -> Any:
+    """Resolve the year field used for filtering and display.
+
+    Sidecars may carry a free-text ``year``, only ``year_min``/``year_max``, or
+    both. Whitespace-only ``year`` is treated as absent so bounds can supply the
+    date, matching ``build_manifest`` row generation.
+    """
+    year = meta.get("year")
+    if year is None:
+        pass
+    elif isinstance(year, str):
+        if year.strip():
+            return year
+    elif (isinstance(year, (int, float)) and not isinstance(year, bool)) or year:
+        return year
+    ymin = meta.get("year_min")
+    if ymin is not None:
+        return ymin
+    return None
+
+
 @dataclass
 class PlaylistSpec:
     """Everything a user can ask for. All filters are AND-ed together."""
@@ -324,7 +345,7 @@ def build(
         tags = _tags_of(sc)
         genre = _genre_of(sc)
         artist = _artist_of(sc)
-        year = parse_year(sc.get("year"))
+        year = parse_year(source_year(sc))
         r = ratings.get(wid, {})
 
         if artists_lc:
@@ -499,7 +520,7 @@ def discover_facets(sidecars: Iterable[tuple[str, dict]]) -> dict:
         a = _artist_of(sc)
         if a:
             artists[a] += 1
-        y = parse_year(sc.get("year"))
+        y = parse_year(source_year(sc))
         if y is not None:
             years.append(y)
 
