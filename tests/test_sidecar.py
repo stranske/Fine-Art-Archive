@@ -977,6 +977,21 @@ def test_parent_derivative_derivative_box_clamps_while_containing_edge_region():
     assert abs((w / h) - aspect) < 0.02
 
 
+def test_parent_derivative_derivative_box_expands_wide_short_region_for_tall_aspect():
+    """Wide-short crop_region with a tall aspect hits the width < rw expansion branch."""
+    from fine_art_archive.lineage.parent_derivative import derivative_box_for_aspect
+
+    parent = (400, 200)
+    region = (10, 10, 80, 40)
+    aspect = 0.4
+    x, y, w, h = derivative_box_for_aspect(parent, region, aspect)
+    rx, ry, rw, rh = region
+    assert w >= rw and h >= rh
+    assert x <= rx and y <= ry and x + w >= rx + rw and y + h >= ry + rh
+    assert x >= 0 and y >= 0 and x + w <= parent[0] and y + h <= parent[1]
+    assert abs((w / h) - aspect) < 0.02
+
+
 def test_parent_derivative_resolve_parent_rejects_non_object_source():
     from fine_art_archive.lineage.parent_derivative import (
         ParentDerivativeError,
