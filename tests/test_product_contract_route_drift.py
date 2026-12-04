@@ -22,6 +22,16 @@ from fine_art_archive.api.route_inventory import (
     route_documented_in_contract,
 )
 
+# Acceptance modules cited in PRODUCT_CONTRACT C6–C8 (issue #935 evidence probes).
+_CONTRACT_PROBE_TESTS: dict[str, tuple[str, ...]] = {
+    "C6": ("tests/test_companion_app_api.py", "tests/test_api_delivery_boundaries.py"),
+    "C7": ("tests/test_acquisition_review.py",),
+    "C8": (
+        "tests/test_review_gates.py",
+        "tests/test_variant_candidate_path_confinement.py",
+    ),
+}
+
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = ROOT / "docs" / "PRODUCT_CONTRACT.md"
 
@@ -205,7 +215,7 @@ def test_parse_contract_routes_reads_backtick_method_paths() -> None:
 def test_rating_and_review_probes_reference_acceptance_tests() -> None:
     """C6–C8 probes must point at concrete pytest modules that exist."""
     text = CONTRACT_PATH.read_text(encoding="utf-8")
-    for row_id in ("C6", "C7", "C8"):
+    for row_id, required_modules in _CONTRACT_PROBE_TESTS.items():
         match = re.search(
             rf"\|\s*{row_id}\s*\|[^\n]+\n",
             text,
@@ -216,3 +226,21 @@ def test_rating_and_review_probes_reference_acceptance_tests() -> None:
         assert cited, f"{row_id} probe must cite at least one tests/*.py module"
         for path in cited:
             assert (ROOT / path).is_file(), f"{row_id} cites missing test module {path}"
+        for path in required_modules:
+            assert (
+                path in cited
+            ), f"{row_id} must cite {path} (acquisition/review rating evidence probe)"
+
+
+def test_collect_registered_routes_ignores_incomplete_route_objects() -> None:
+    """Routes without methods or path never pollute the inventory (HEAD/OPTIONS skipped)."""
+
+    class _BareRoute:
+        pass
+
+    class _HeadOnly:
+        methods = {"HEAD", "OPTIONS"}
+        path = "/telemetry-only"
+
+    routes = collect_registered_routes(type("App", (), {"routes": [_BareRoute(), _HeadOnly()]}))
+    assert routes == frozenset()
