@@ -917,6 +917,27 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CUT_PARENT_DERIVATIVE = REPO_ROOT / "scripts" / "cut_parent_derivative.py"
 
 
+def _run_cut_parent_derivative(
+    tmp_path: Path, *extra_args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(CUT_PARENT_DERIVATIVE), *extra_args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _assert_bounded_cli_failure(proc: subprocess.CompletedProcess[str], out_path: Path) -> str:
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+    stderr_lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]
+    assert len(stderr_lines) == 1
+    assert stderr_lines[0].startswith("error:")
+    assert not out_path.exists()
+    return stderr_lines[0]
+
+
 def test_parent_derivative_parse_aspect_named_and_numeric():
     from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, parse_aspect
 
@@ -1018,22 +1039,16 @@ def test_parent_derivative_cli_writes_derivative(tmp_path):
         tmp_path, crop_region="0,0,100,200", parent_path=parent
     )
     out = tmp_path / "cli-derivative.jpeg"
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(CUT_PARENT_DERIVATIVE),
-            "--sidecar",
-            str(meta_path),
-            "--parent",
-            str(linked),
-            "--aspect",
-            "9:16",
-            "--output",
-            str(out),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(meta_path),
+        "--parent",
+        str(linked),
+        "--aspect",
+        "9:16",
+        "--output",
+        str(out),
     )
     assert proc.returncode == 0, proc.stderr
     assert out.is_file()
@@ -1056,29 +1071,18 @@ def test_parent_derivative_cli_bounded_diagnostic_preserves_inputs(tmp_path):
         "meta": meta_path.read_bytes(),
     }
     out = tmp_path / "cli-out.jpeg"
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(CUT_PARENT_DERIVATIVE),
-            "--sidecar",
-            str(meta_path),
-            "--parent",
-            str(linked),
-            "--aspect",
-            "1",
-            "--output",
-            str(out),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(meta_path),
+        "--parent",
+        str(linked),
+        "--aspect",
+        "1",
+        "--output",
+        str(out),
     )
-    assert proc.returncode == 1
-    assert "Traceback" not in proc.stderr
-    stderr_lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]
-    assert len(stderr_lines) == 1
-    assert stderr_lines[0].startswith("error:")
-    assert not out.exists()
+    _assert_bounded_cli_failure(proc, out)
     assert linked.read_bytes() == before["parent"]
     assert master.read_bytes() == before["master"]
     assert meta_path.read_bytes() == before["meta"]
@@ -1117,24 +1121,95 @@ def test_parent_derivative_cli_invalid_sidecar_bounded_diagnostic(tmp_path):
     bad_meta = tmp_path / "bad-meta.json"
     bad_meta.write_text("{", encoding="utf-8")
     out = tmp_path / "out.jpeg"
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(CUT_PARENT_DERIVATIVE),
-            "--sidecar",
-            str(bad_meta),
-            "--aspect",
-            "1",
-            "--output",
-            str(out),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(bad_meta),
+        "--aspect",
+        "1",
+        "--output",
+        str(out),
     )
-    assert proc.returncode == 1
-    assert "Traceback" not in proc.stderr
-    stderr_lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]
-    assert len(stderr_lines) == 1
-    assert stderr_lines[0].startswith("error:")
-    assert not out.exists()
+    _assert_bounded_cli_failure(proc, out)
+
+
+def test_parent_derivative_cli_malformed_crop_region_preserves_inputs(tmp_path):
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,0,10", parent_path=parent
+    )
+    before = {
+        "parent": linked.read_bytes(),
+        "master": master.read_bytes(),
+        "meta": meta_path.read_bytes(),
+    }
+    out = tmp_path / "out.jpeg"
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(meta_path),
+        "--parent",
+        str(linked),
+        "--aspect",
+        "1",
+        "--output",
+        str(out),
+    )
+    line = _assert_bounded_cli_failure(proc, out)
+    assert "crop_region" in line
+    assert linked.read_bytes() == before["parent"]
+    assert master.read_bytes() == before["master"]
+    assert meta_path.read_bytes() == before["meta"]
+
+
+def test_parent_derivative_cli_missing_parent_preserves_inputs(tmp_path):
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    before = {
+        "parent": linked.read_bytes(),
+        "master": master.read_bytes(),
+        "meta": meta_path.read_bytes(),
+    }
+    out = tmp_path / "out.jpeg"
+    missing_parent = tmp_path / "no-parent.png"
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(meta_path),
+        "--parent",
+        str(missing_parent),
+        "--aspect",
+        "1",
+        "--output",
+        str(out),
+    )
+    _assert_bounded_cli_failure(proc, out)
+    assert linked.read_bytes() == before["parent"]
+    assert master.read_bytes() == before["master"]
+    assert meta_path.read_bytes() == before["meta"]
+
+
+def test_parent_derivative_cli_missing_source_image_preserves_inputs(tmp_path):
+    work_dir = tmp_path / "works" / "4f3a2b8-after-the-bullfight-cassatt"
+    work_dir.mkdir(parents=True)
+    master = work_dir / "master.jpeg"
+    master.write_bytes(b"master-bytes-unchanged")
+    meta_path = work_dir / "meta.json"
+    sidecar.write(meta_path, json.loads(json.dumps(MINIMAL_VALID)))
+    before = {"master": master.read_bytes(), "meta": meta_path.read_bytes()}
+    out = tmp_path / "out.jpeg"
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(meta_path),
+        "--aspect",
+        "1",
+        "--output",
+        str(out),
+    )
+    line = _assert_bounded_cli_failure(proc, out)
+    assert "source_image" in line
+    assert master.read_bytes() == before["master"]
+    assert meta_path.read_bytes() == before["meta"]
