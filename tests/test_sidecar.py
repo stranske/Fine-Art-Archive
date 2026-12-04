@@ -963,6 +963,34 @@ def test_parent_derivative_derivative_box_rejects_impossible_aspect_fit():
         derivative_box_for_aspect((400, 200), (0, 0, 1, 200), aspect=50.0)
 
 
+def test_parent_derivative_derivative_box_clamps_while_containing_edge_region():
+    """Regression: reframing must stay inside the parent and still cover crop_region."""
+    from fine_art_archive.lineage.parent_derivative import derivative_box_for_aspect
+
+    parent = (400, 200)
+    region = (350, 0, 50, 200)
+    aspect = 16 / 9
+    x, y, w, h = derivative_box_for_aspect(parent, region, aspect)
+    rx, ry, rw, rh = region
+    assert x <= rx and y <= ry and x + w >= rx + rw and y + h >= ry + rh
+    assert x >= 0 and y >= 0 and x + w <= parent[0] and y + h <= parent[1]
+    assert abs((w / h) - aspect) < 0.02
+
+
+def test_parent_derivative_resolve_parent_rejects_non_object_source():
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        resolve_source_parent,
+    )
+
+    with pytest.raises(ParentDerivativeError, match="no source_image"):
+        resolve_source_parent(
+            {"source_image": "not-a-map"},
+            dropbox_root=None,
+            parent_override=None,
+        )
+
+
 def test_parent_derivative_resolve_parent_via_dropbox_root(tmp_path):
     from fine_art_archive.lineage.parent_derivative import cut_from_sidecar
 
