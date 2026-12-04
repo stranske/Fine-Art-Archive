@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
@@ -893,3 +894,109 @@ def test_parent_derivative_recorded_region_affects_framing(tmp_path):
         respect_crop_region=True,
     )
     assert restored.read_bytes() == left_bytes
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CUT_PARENT_DERIVATIVE = REPO_ROOT / "scripts" / "cut_parent_derivative.py"
+
+
+def test_parent_derivative_parse_aspect_named_and_numeric():
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, parse_aspect
+
+    assert parse_aspect("16:9") == pytest.approx(16 / 9)
+    assert parse_aspect("9:16") == pytest.approx(9 / 16)
+    assert parse_aspect("1.5") == pytest.approx(1.5)
+    with pytest.raises(ParentDerivativeError):
+        parse_aspect("not-an-aspect")
+
+
+def test_parent_derivative_malformed_region_leaves_parent_unchanged(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        render_parent_derivative,
+    )
+
+    parent = _synthetic_parent_path(tmp_path)
+    parent_hash = parent.read_bytes()
+    out = tmp_path / "out.jpeg"
+    with pytest.raises(ParentDerivativeError):
+        render_parent_derivative(
+            parent_path=parent,
+            crop_region="1,2,3",
+            aspect=1.0,
+            output_path=out,
+        )
+    assert not out.exists()
+    assert parent.read_bytes() == parent_hash
+
+
+def test_parent_derivative_cli_writes_derivative(tmp_path):
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, _master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    out = tmp_path / "cli-derivative.jpeg"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(CUT_PARENT_DERIVATIVE),
+            "--sidecar",
+            str(meta_path),
+            "--parent",
+            str(linked),
+            "--aspect",
+            "9:16",
+            "--output",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert out.is_file()
+    from PIL import Image
+
+    with Image.open(out) as rendered:
+        w, h = rendered.size
+    assert abs((w / h) - (9 / 16)) < 0.02
+    assert proc.stdout.strip().startswith("wrote ")
+
+
+def test_parent_derivative_cli_bounded_diagnostic_preserves_inputs(tmp_path):
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="350,0,100,200", parent_path=parent
+    )
+    before = {
+        "parent": linked.read_bytes(),
+        "master": master.read_bytes(),
+        "meta": meta_path.read_bytes(),
+    }
+    out = tmp_path / "cli-out.jpeg"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(CUT_PARENT_DERIVATIVE),
+            "--sidecar",
+            str(meta_path),
+            "--parent",
+            str(linked),
+            "--aspect",
+            "1",
+            "--output",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+    stderr_lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]
+    assert len(stderr_lines) == 1
+    assert stderr_lines[0].startswith("error:")
+    assert not out.exists()
+    assert linked.read_bytes() == before["parent"]
+    assert master.read_bytes() == before["master"]
+    assert meta_path.read_bytes() == before["meta"]
