@@ -35,6 +35,15 @@ _CONTRACT_PROBE_TESTS: dict[str, tuple[str, ...]] = {
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = ROOT / "docs" / "PRODUCT_CONTRACT.md"
 
+# C7 journeys (autonomous acquisition review); exercised in acquisition_review tests.
+C7_EXERCISED_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/acquisitions"),
+        ("POST", "/works/{work_id}/acquisition_review"),
+    }
+)
+ACQUISITION_REVIEW_EVIDENCE = ROOT / "tests" / "test_acquisition_review.py"
+
 # Inventory of every method/path pair on ``main.app``. Update when adding routes.
 REGISTERED_ROUTE_INVENTORY: frozenset[tuple[str, str]] = frozenset(
     {
@@ -210,6 +219,18 @@ def test_parse_contract_routes_reads_backtick_method_paths() -> None:
     routes = parse_contract_routes(snippet)
     assert ("POST", "/works/{}/rate") in routes
     assert ("GET", "/ratings/recent") in routes
+
+
+def test_acquisition_review_evidence_exercises_c7_contract_routes() -> None:
+    """C7 cites ``tests/test_acquisition_review.py``; it must call every C7 surface."""
+    assert C7_EXERCISED_ROUTES <= EXERCISED_USER_FACING_ROUTES
+    text = ACQUISITION_REVIEW_EVIDENCE.read_text(encoding="utf-8")
+    assert re.search(
+        r"""\.get\(\s*["']/acquisitions""", text
+    ), "acquisition review evidence must list autonomous works via GET /acquisitions"
+    assert re.search(
+        r"""\.post\(\s*f?["']/works/[^"']+/acquisition_review""", text
+    ), "acquisition review evidence must record owner review via POST /works/.../acquisition_review"
 
 
 def test_rating_and_review_probes_reference_acceptance_tests() -> None:
