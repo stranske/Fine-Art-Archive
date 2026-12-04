@@ -61,6 +61,20 @@ field three times (`derived_from` 27, `files.variant_of` 96, `source_image` 898)
 
 - **Do:** add a consumer for `crop_region` — cut a new device aspect from the parent using
   the recorded region as the starting frame.
+- **Done (repo):** `scripts/cut_parent_derivative.py` reads validated sidecars through
+  `fine_art_archive.sidecar`, resolves `source_image.path` under a Dropbox root (or
+  `--parent`), and writes only to an explicit `--output`. Coordinate semantics live in
+  `schemas/meta.source_image.md`. Synthetic regression:
+  `pytest -q tests/test_sidecar.py -k parent_derivative -m "not slow"`.
+
+  ```bash
+  # Synthetic layout: 400x200 parent (red left / blue right), crop_region on the left
+  python3 scripts/cut_parent_derivative.py \
+    --sidecar /tmp/fixture/works/demo/meta.json \
+    --parent /tmp/fixture/parent.png \
+    --aspect 9:16 \
+    --output /tmp/fixture/portrait.jpeg
+  ```
 - **Drift detection: done (2026-08-19), in two halves.** CI cannot scan the corpus — it
   lives outside the repo and no runner can see it — so the two directions are split:
   `tests/test_sidecar.py::test_lineage_field_stays_declared` fails in CI if a schema edit

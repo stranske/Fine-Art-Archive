@@ -679,3 +679,217 @@ def test_lineage_fields_are_reachable_through_closed_objects():
                 f"{'.'.join(path)} is unreachable: {'.'.join(path[:depth])} is undeclared "
                 f"while ~{populated} sidecars depend on the full path."
             )
+
+
+# ---------------------------------------------------------------------------
+# source_image.crop_region consumer (synthetic fixtures; see schemas/meta.source_image.md)
+# ---------------------------------------------------------------------------
+
+pytest.importorskip("PIL")
+
+
+def _synthetic_parent_path(tmp_path: Path) -> Path:
+    from PIL import Image
+
+    path = tmp_path / "parent.png"
+    img = Image.new("RGB", (400, 200))
+    pixels = img.load()
+    assert pixels is not None
+    for x in range(400):
+        color = (255, 0, 0) if x < 200 else (0, 0, 255)
+        for y in range(200):
+            pixels[x, y] = color
+    img.save(path)
+    return path
+
+
+def _synthetic_work_tree(
+    tmp_path: Path, *, crop_region: str, parent_path: Path
+) -> tuple[Path, Path, Path]:
+    """Return (meta_path, master_path, parent_path)."""
+    work_dir = tmp_path / "works" / "4f3a2b8-after-the-bullfight-cassatt"
+    work_dir.mkdir(parents=True)
+    master = work_dir / "master.jpeg"
+    master.write_bytes(b"master-bytes-unchanged")
+
+    meta = json.loads(json.dumps(MINIMAL_VALID))
+    meta["source_image"] = {
+        **SOURCE_IMAGE,
+        "path": "Photos/parent.png",
+        "method": "crop-located",
+        "confidence": "verified",
+        "verification": {"test": "ncc-crop-location", "score": 0.99},
+        "crop_region": crop_region,
+    }
+    meta_path = work_dir / "meta.json"
+    sidecar.write(meta_path, meta)
+    dropbox_parent = tmp_path / "Pictures" / "parent.png"
+    dropbox_parent.parent.mkdir(parents=True, exist_ok=True)
+    dropbox_parent.write_bytes(parent_path.read_bytes())
+    return meta_path, master, dropbox_parent
+
+
+def test_parent_derivative_parse_crop_region_rejects_malformed():
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        parse_crop_region,
+    )
+
+    assert parse_crop_region("10,20,30,40") == (10, 20, 30, 40)
+    with pytest.raises(ParentDerivativeError):
+        parse_crop_region("1,2,3")
+    with pytest.raises(ParentDerivativeError):
+        parse_crop_region("0,0,0,10")
+
+
+def test_parent_derivative_rejects_out_of_bounds_region(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        render_parent_derivative,
+    )
+
+    parent = _synthetic_parent_path(tmp_path)
+    out = tmp_path / "out.jpeg"
+    with pytest.raises(ParentDerivativeError, match="outside parent"):
+        render_parent_derivative(
+            parent_path=parent,
+            crop_region="350,0,100,200",
+            aspect=1.0,
+            output_path=out,
+        )
+    assert not out.exists()
+
+
+def test_parent_derivative_rejects_invalid_parent_path(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        cut_from_sidecar,
+    )
+
+    meta_path, master, parent = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=_synthetic_parent_path(tmp_path)
+    )
+    parent_hash = parent.read_bytes()
+    master_hash = master.read_bytes()
+    meta_hash = meta_path.read_bytes()
+    meta = sidecar.load_validated(meta_path)
+
+    with pytest.raises(ParentDerivativeError, match="not found"):
+        cut_from_sidecar(
+            meta,
+            aspect=1.0,
+            output_path=tmp_path / "out.jpeg",
+            parent_override=tmp_path / "missing.png",
+        )
+
+    assert parent.read_bytes() == parent_hash
+    assert master.read_bytes() == master_hash
+    assert meta_path.read_bytes() == meta_hash
+
+
+@pytest.mark.parametrize("missing", ["crop_region", "path"])
+def test_parent_derivative_rejects_incomplete_provenance(tmp_path, missing):
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
+
+    meta_path, master, parent = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=_synthetic_parent_path(tmp_path)
+    )
+    before = {
+        "parent": parent.read_bytes(),
+        "master": master.read_bytes(),
+        "meta": meta_path.read_bytes(),
+    }
+    meta = sidecar.load_validated(meta_path)
+    if missing == "crop_region":
+        del meta["source_image"]["crop_region"]
+        kwargs = {"dropbox_root": tmp_path}
+    else:
+        meta["source_image"]["path"] = ""
+        kwargs = {"dropbox_root": tmp_path}
+
+    with pytest.raises(ParentDerivativeError):
+        cut_from_sidecar(
+            meta,
+            aspect=1.0,
+            output_path=tmp_path / "out.jpeg",
+            **kwargs,
+        )
+
+    assert parent.read_bytes() == before["parent"]
+    assert master.read_bytes() == before["master"]
+    assert meta_path.read_bytes() == before["meta"]
+
+
+def test_parent_derivative_writes_separate_aspect_output(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, _master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    meta = sidecar.load_validated(meta_path)
+    out = tmp_path / "derivative.jpeg"
+    cut_from_sidecar(meta, aspect=9 / 16, output_path=out, parent_override=linked)
+
+    assert out.is_file()
+    from PIL import Image
+
+    with Image.open(out) as rendered:
+        w, h = rendered.size
+    assert abs((w / h) - (9 / 16)) < 0.02
+
+
+def test_parent_derivative_recorded_region_affects_framing(tmp_path):
+    """Deliberate-break: ignoring crop_region changes framing on the synthetic parent."""
+    from fine_art_archive.lineage.parent_derivative import cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    left_meta_path, _, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    right_meta_path, _, _ = _synthetic_work_tree(
+        tmp_path / "right",
+        crop_region="300,0,100,200",
+        parent_path=parent,
+    )
+    aspect = 1.0
+    left_out = tmp_path / "left.jpeg"
+    right_out = tmp_path / "right.jpeg"
+    bypass_out = tmp_path / "bypass.jpeg"
+
+    cut_from_sidecar(
+        sidecar.load_validated(left_meta_path),
+        aspect=aspect,
+        output_path=left_out,
+        parent_override=linked,
+    )
+    cut_from_sidecar(
+        sidecar.load_validated(right_meta_path),
+        aspect=aspect,
+        output_path=right_out,
+        parent_override=linked,
+    )
+    cut_from_sidecar(
+        sidecar.load_validated(left_meta_path),
+        aspect=aspect,
+        output_path=bypass_out,
+        parent_override=linked,
+        respect_crop_region=False,
+    )
+
+    left_bytes = left_out.read_bytes()
+    right_bytes = right_out.read_bytes()
+    assert left_bytes != right_bytes
+
+    assert bypass_out.read_bytes() != left_bytes
+
+    # Revert the intentional bypass: correct region framing is restored.
+    restored = tmp_path / "restored.jpeg"
+    cut_from_sidecar(
+        sidecar.load_validated(left_meta_path),
+        aspect=aspect,
+        output_path=restored,
+        parent_override=linked,
+        respect_crop_region=True,
+    )
+    assert restored.read_bytes() == left_bytes
