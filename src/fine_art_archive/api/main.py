@@ -114,6 +114,9 @@ app = FastAPI(
     title="Fine Art Archive — Companion API",
     description="Browse + rate the canonical Fine Art Archive.",
     version="0.2.0",
+    # FastAPI 0.165+ enables OTEL request logging by default; the bundled call shape
+    # disagrees with opentelemetry-api 1.46's get_logger() and breaks TestClient.
+    telemetry={"logs": False},
 )
 
 

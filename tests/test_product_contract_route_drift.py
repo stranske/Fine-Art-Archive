@@ -17,6 +17,8 @@ from fine_art_archive.api.main import HTMX_VERSION, app
 from fine_art_archive.api.route_inventory import (
     collect_registered_routes,
     load_product_contract_routes,
+    normalize_path_template,
+    parse_contract_routes,
     route_documented_in_contract,
 )
 
@@ -175,6 +177,29 @@ def test_internal_route_exemptions_are_registered_and_named() -> None:
     for route, reason in INTERNAL_ROUTE_EXEMPTIONS.items():
         assert route in live, f"exemption {route!r} is not a registered route"
         assert reason.strip(), f"exemption {route!r} must name why it is omitted"
+
+
+def test_internal_exempt_routes_are_not_exercised_product_journeys() -> None:
+    """Exempt surfaces stay out of the exercised inventory the contract gate enforces."""
+    overlap = frozenset(INTERNAL_ROUTE_EXEMPTIONS) & EXERCISED_USER_FACING_ROUTES
+    assert (
+        not overlap
+    ), "internal exemptions must not be scored as exercised journeys: " + ", ".join(
+        f"{method} {path}" for method, path in sorted(overlap)
+    )
+
+
+def test_normalize_path_template_aliases_parameter_names() -> None:
+    assert normalize_path_template("/review/works/{work_qid}/decision") == normalize_path_template(
+        "/review/works/{qid}/decision"
+    )
+
+
+def test_parse_contract_routes_reads_backtick_method_paths() -> None:
+    snippet = "probe | `POST /works/{work_id}/rate`; `GET /ratings/recent` |"
+    routes = parse_contract_routes(snippet)
+    assert ("POST", "/works/{}/rate") in routes
+    assert ("GET", "/ratings/recent") in routes
 
 
 def test_rating_and_review_probes_reference_acceptance_tests() -> None:
