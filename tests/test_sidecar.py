@@ -743,6 +743,23 @@ def test_parent_derivative_parse_crop_region_rejects_malformed():
         parse_crop_region("0,0,0,10")
 
 
+def test_parent_derivative_render_rejects_missing_parent_file(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        render_parent_derivative,
+    )
+
+    out = tmp_path / "out.jpeg"
+    with pytest.raises(ParentDerivativeError, match="not found"):
+        render_parent_derivative(
+            parent_path=tmp_path / "no-such-parent.png",
+            crop_region="0,0,10,10",
+            aspect=1.0,
+            output_path=out,
+        )
+    assert not out.exists()
+
+
 def test_parent_derivative_rejects_out_of_bounds_region(tmp_path):
     from fine_art_archive.lineage.parent_derivative import (
         ParentDerivativeError,
