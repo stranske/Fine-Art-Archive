@@ -922,6 +922,7 @@ def test_parent_derivative_parse_aspect_named_and_numeric():
 
     assert parse_aspect("16:9") == pytest.approx(16 / 9)
     assert parse_aspect("9:16") == pytest.approx(9 / 16)
+    assert parse_aspect("4:3") == pytest.approx(4 / 3)
     assert parse_aspect("1.5") == pytest.approx(1.5)
     with pytest.raises(ParentDerivativeError):
         parse_aspect("not-an-aspect")
@@ -929,6 +930,16 @@ def test_parent_derivative_parse_aspect_named_and_numeric():
         parse_aspect("1:0")
     with pytest.raises(ParentDerivativeError, match="positive"):
         parse_aspect("-1")
+
+
+def test_parent_derivative_derivative_box_rejects_impossible_aspect_fit():
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        derivative_box_for_aspect,
+    )
+
+    with pytest.raises(ParentDerivativeError, match="cannot fit aspect"):
+        derivative_box_for_aspect((400, 200), (0, 0, 1, 200), aspect=50.0)
 
 
 def test_parent_derivative_resolve_parent_via_dropbox_root(tmp_path):
