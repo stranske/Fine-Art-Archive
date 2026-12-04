@@ -4,6 +4,13 @@ Audit context (#935): rating and review actions were registered and exercised by
 acceptance tests while ``docs/PRODUCT_CONTRACT.md`` still described only the five
 original journeys. The drift these tests guard is "contract is silent about a
 route the suite already treats as product", not "the route exists".
+
+Focused verification for rating/review contract drift (override default cov on ``src``)::
+
+    pytest -q tests/test_healthz_manifest_drift.py tests/test_acquisition_review.py \\
+        tests/test_product_contract_route_drift.py -m "not slow" -o addopts= \\
+        --cov=fine_art_archive.api.route_inventory --cov-report=term-missing \\
+        --cov-fail-under=100
 """
 
 from __future__ import annotations
@@ -36,6 +43,13 @@ _CONTRACT_PROBE_TESTS: dict[str, tuple[str, ...]] = {
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = ROOT / "docs" / "PRODUCT_CONTRACT.md"
+
+# Keepalive/issue #935 focused slice: healthz drift pattern + C7 evidence + this guard.
+FOCUSED_PRODUCT_CONTRACT_PYTEST_MODULES: tuple[str, ...] = (
+    "tests/test_healthz_manifest_drift.py",
+    "tests/test_acquisition_review.py",
+    "tests/test_product_contract_route_drift.py",
+)
 
 # C7 journeys (autonomous acquisition review); exercised in acquisition_review tests.
 C7_EXERCISED_ROUTES: frozenset[tuple[str, str]] = frozenset(
@@ -176,6 +190,11 @@ def _assert_exercised_routes_documented(
     ), "exercised user-facing routes missing from docs/PRODUCT_CONTRACT.md: " + ", ".join(
         f"{method} {path}" for method, path in missing
     )
+
+
+def test_focused_product_contract_pytest_modules_exist() -> None:
+    for rel in FOCUSED_PRODUCT_CONTRACT_PYTEST_MODULES:
+        assert (ROOT / rel).is_file(), f"missing focused pytest module {rel}"
 
 
 def test_registered_route_inventory_matches_app() -> None:
