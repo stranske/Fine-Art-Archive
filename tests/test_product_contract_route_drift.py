@@ -1,0 +1,193 @@
+"""Executable guard that user-facing API routes stay listed in PRODUCT_CONTRACT.
+
+Audit context (#935): rating and review actions were registered and exercised by
+acceptance tests while ``docs/PRODUCT_CONTRACT.md`` still described only the five
+original journeys. The drift these tests guard is "contract is silent about a
+route the suite already treats as product", not "the route exists".
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from fine_art_archive.api.main import HTMX_VERSION, app
+from fine_art_archive.api.route_inventory import (
+    collect_registered_routes,
+    load_product_contract_routes,
+    route_documented_in_contract,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT_PATH = ROOT / "docs" / "PRODUCT_CONTRACT.md"
+
+# Inventory of every method/path pair on ``main.app``. Update when adding routes.
+REGISTERED_ROUTE_INVENTORY: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/"),
+        ("GET", "/acquisitions"),
+        ("GET", "/artists"),
+        ("POST", "/debug/log"),
+        ("GET", "/docs"),
+        ("GET", "/docs/oauth2-redirect"),
+        ("GET", "/dossiers"),
+        ("GET", "/eink/facets"),
+        ("POST", "/eink/playlist/export"),
+        ("POST", "/eink/playlist/preview"),
+        ("GET", "/eink/playlists"),
+        ("POST", "/eink/playlists"),
+        ("DELETE", "/eink/playlists/{playlist_id}"),
+        ("GET", "/eink/targets"),
+        ("GET", "/feed/{playlist_id}/current"),
+        ("GET", "/feed/{playlist_id}/image/{index}"),
+        ("GET", "/feed/{playlist_id}/manifest.json"),
+        ("GET", "/feed/{playlist_id}/next"),
+        ("GET", "/healthz"),
+        ("GET", "/openapi.json"),
+        ("GET", "/queues"),
+        ("GET", "/queues/{name}"),
+        ("GET", "/rating_taxonomy"),
+        ("GET", "/ratings/recent"),
+        ("GET", "/ratings/summary"),
+        ("GET", "/redoc"),
+        ("GET", "/review"),
+        ("GET", "/review/artists"),
+        ("POST", "/review/artists/{artist_qid}/decision"),
+        ("GET", "/review/candidate/{qid}/image"),
+        ("GET", "/review/works"),
+        ("POST", "/review/works/{work_qid}/decision"),
+        ("GET", "/review/{gate_name}"),
+        ("GET", f"/ui/vendor/htmx-{HTMX_VERSION}.min.js"),
+        ("GET", "/variant_upgrades"),
+        ("GET", "/variant_upgrades/{existing_wid}/candidate_image"),
+        ("POST", "/variant_upgrades/{existing_wid}/decision"),
+        ("GET", "/works"),
+        ("GET", "/works/{work_id}"),
+        ("POST", "/works/{work_id}/acquisition_review"),
+        ("GET", "/works/{work_id}/deepzoom"),
+        ("GET", "/works/{work_id}/dossier"),
+        ("GET", "/works/{work_id}/dz/{layer}/{level}/{tile}"),
+        ("GET", "/works/{work_id}/eink_preview"),
+        ("GET", "/works/{work_id}/full"),
+        ("GET", "/works/{work_id}/image"),
+        ("GET", "/works/{work_id}/modality/{modality}/image"),
+        ("POST", "/works/{work_id}/propose_tags"),
+        ("POST", "/works/{work_id}/rate"),
+        ("GET", "/works/{work_id}/ratings"),
+        ("GET", "/works/{work_id}/research"),
+        ("POST", "/works/{work_id}/research_request"),
+        ("POST", "/works/{work_id}/subject_action"),
+        ("GET", "/works/{work_path:path}"),
+        ("POST", "/works/{work_path:path}"),
+    }
+)
+
+# Routes the acceptance suite exercises as owner-facing product journeys (#935).
+EXERCISED_USER_FACING_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/acquisitions"),
+        ("POST", "/works/{work_id}/acquisition_review"),
+        ("GET", "/rating_taxonomy"),
+        ("POST", "/works/{work_id}/rate"),
+        ("GET", "/works/{work_id}/ratings"),
+        ("GET", "/ratings/recent"),
+        ("GET", "/ratings/summary"),
+        ("GET", "/review"),
+        ("GET", "/review/{gate_name}"),
+        ("GET", "/review/artists"),
+        ("POST", "/review/artists/{artist_qid}/decision"),
+        ("GET", "/review/candidate/{qid}/image"),
+        ("GET", "/review/works"),
+        ("POST", "/review/works/{work_qid}/decision"),
+        ("GET", "/variant_upgrades"),
+        ("POST", "/variant_upgrades/{existing_wid}/decision"),
+        ("GET", "/variant_upgrades/{existing_wid}/candidate_image"),
+    }
+)
+
+# Registered routes intentionally omitted from PRODUCT_CONTRACT scoring.
+INTERNAL_ROUTE_EXEMPTIONS: dict[tuple[str, str], str] = {
+    ("GET", "/docs"): "FastAPI OpenAPI browser; framework surface, not a product journey",
+    ("GET", "/docs/oauth2-redirect"): "FastAPI OAuth redirect helper; not served to owners",
+    ("GET", "/openapi.json"): "Machine schema export; not a user-facing journey",
+    ("GET", "/redoc"): "FastAPI ReDoc browser; framework surface, not a product journey",
+    ("POST", "/debug/log"): "Companion client debug telemetry; not a curated product action",
+    (
+        "GET",
+        f"/ui/vendor/htmx-{HTMX_VERSION}.min.js",
+    ): "Pinned vendor bundle for the operator UI shell",
+    (
+        "GET",
+        "/works/{work_path:path}",
+    ): "Rejects illegal nested /works paths; confinement guard, not navigation",
+    (
+        "POST",
+        "/works/{work_path:path}",
+    ): "Rejects illegal nested /works POSTs; confinement guard, not curation",
+}
+
+
+def _assert_exercised_routes_documented(
+    exercised: frozenset[tuple[str, str]],
+    contract_routes: frozenset[tuple[str, str]],
+) -> None:
+    missing = sorted(
+        route
+        for route in exercised
+        if not route_documented_in_contract(route[0], route[1], contract_routes)
+    )
+    assert (
+        not missing
+    ), "exercised user-facing routes missing from docs/PRODUCT_CONTRACT.md: " + ", ".join(
+        f"{method} {path}" for method, path in missing
+    )
+
+
+def test_registered_route_inventory_matches_app() -> None:
+    """New routes on ``main.app`` must update REGISTERED_ROUTE_INVENTORY."""
+    live = collect_registered_routes(app)
+    assert live == REGISTERED_ROUTE_INVENTORY, (
+        "app route inventory drift: "
+        f"only on app {sorted(live - REGISTERED_ROUTE_INVENTORY)}; "
+        f"only in inventory {sorted(REGISTERED_ROUTE_INVENTORY - live)}"
+    )
+
+
+def test_exercised_user_facing_routes_documented_in_product_contract() -> None:
+    contract_routes = load_product_contract_routes(ROOT)
+    _assert_exercised_routes_documented(EXERCISED_USER_FACING_ROUTES, contract_routes)
+
+
+def test_undocumented_exercised_route_would_fail() -> None:
+    """Deliberate-break guard: the contract check must not be a no-op."""
+    contract_routes = load_product_contract_routes(ROOT)
+    with pytest.raises(AssertionError, match="missing from docs/PRODUCT_CONTRACT"):
+        _assert_exercised_routes_documented(
+            EXERCISED_USER_FACING_ROUTES | {("GET", "/__contract_guard_probe__")},
+            contract_routes,
+        )
+
+
+def test_internal_route_exemptions_are_registered_and_named() -> None:
+    live = collect_registered_routes(app)
+    for route, reason in INTERNAL_ROUTE_EXEMPTIONS.items():
+        assert route in live, f"exemption {route!r} is not a registered route"
+        assert reason.strip(), f"exemption {route!r} must name why it is omitted"
+
+
+def test_rating_and_review_probes_reference_acceptance_tests() -> None:
+    """C6–C8 probes must point at concrete pytest modules that exist."""
+    text = CONTRACT_PATH.read_text(encoding="utf-8")
+    for row_id in ("C6", "C7", "C8"):
+        match = re.search(
+            rf"\|\s*{row_id}\s*\|[^\n]+\n",
+            text,
+        )
+        assert match, f"missing PRODUCT_CONTRACT row {row_id}"
+        row = match.group(0)
+        cited = re.findall(r"tests/[\w./_-]+\.py", row)
+        assert cited, f"{row_id} probe must cite at least one tests/*.py module"
+        for path in cited:
+            assert (ROOT / path).is_file(), f"{row_id} cites missing test module {path}"
