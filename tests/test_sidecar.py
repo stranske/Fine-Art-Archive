@@ -908,6 +908,60 @@ def test_parent_derivative_parse_aspect_named_and_numeric():
     assert parse_aspect("1.5") == pytest.approx(1.5)
     with pytest.raises(ParentDerivativeError):
         parse_aspect("not-an-aspect")
+    with pytest.raises(ParentDerivativeError, match="denominator"):
+        parse_aspect("1:0")
+    with pytest.raises(ParentDerivativeError, match="positive"):
+        parse_aspect("-1")
+
+
+def test_parent_derivative_resolve_parent_via_dropbox_root(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, _master, _linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    # source_image.path is Photos/parent.png relative to the Dropbox account root.
+    dropbox_parent = tmp_path / "Photos" / "parent.png"
+    dropbox_parent.parent.mkdir(parents=True, exist_ok=True)
+    dropbox_parent.write_bytes(parent.read_bytes())
+    meta = sidecar.load_validated(meta_path)
+    out = tmp_path / "via-dropbox.jpeg"
+    cut_from_sidecar(meta, aspect=1.0, output_path=out, dropbox_root=tmp_path)
+    assert out.is_file()
+
+
+def test_parent_derivative_rejects_missing_source_image_block(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
+
+    meta = json.loads(json.dumps(MINIMAL_VALID))
+    with pytest.raises(ParentDerivativeError, match="no source_image"):
+        cut_from_sidecar(meta, aspect=1.0, output_path=tmp_path / "out.jpeg")
+
+
+def test_parent_derivative_dropbox_root_without_parent_file(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    before = {
+        "parent": linked.read_bytes(),
+        "master": master.read_bytes(),
+        "meta": meta_path.read_bytes(),
+    }
+    meta = sidecar.load_validated(meta_path)
+    with pytest.raises(ParentDerivativeError, match="not found"):
+        cut_from_sidecar(
+            meta,
+            aspect=1.0,
+            output_path=tmp_path / "out.jpeg",
+            dropbox_root=tmp_path / "empty-dropbox",
+        )
+    assert linked.read_bytes() == before["parent"]
+    assert master.read_bytes() == before["master"]
+    assert meta_path.read_bytes() == before["meta"]
 
 
 def test_parent_derivative_malformed_region_leaves_parent_unchanged(tmp_path):

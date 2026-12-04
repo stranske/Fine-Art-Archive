@@ -65,7 +65,7 @@ field three times (`derived_from` 27, `files.variant_of` 96, `source_image` 898)
   `fine_art_archive.sidecar`, resolves `source_image.path` under a Dropbox root (or
   `--parent`), and writes only to an explicit `--output`. Coordinate semantics live in
   `schemas/meta.source_image.md`. Synthetic regression:
-  `pytest -q tests/test_sidecar.py -k parent_derivative -m "not slow"`.
+  `pytest -q tests/test_sidecar.py tests/test_crop_siblings.py -k parent_derivative -m "not slow" --cov=fine_art_archive.lineage.parent_derivative --cov=fine_art_archive.sidecar --cov-report=term-missing --cov-fail-under=0`.
 
   ```bash
   # Synthetic layout: 400x200 parent (red left / blue right), crop_region on the left
