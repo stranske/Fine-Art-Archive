@@ -191,6 +191,18 @@ def test_undocumented_exercised_route_would_fail() -> None:
         )
 
 
+def test_real_exercised_rating_route_requires_contract_entry() -> None:
+    """Deliberate-break on a shipped journey: C6 rating must stay in PRODUCT_CONTRACT."""
+    rate_route = ("POST", "/works/{work_id}/rate")
+    assert rate_route in EXERCISED_USER_FACING_ROUTES
+    contract_routes = load_product_contract_routes(ROOT)
+    normalized = (rate_route[0], normalize_path_template(rate_route[1]))
+    assert normalized in contract_routes
+    stripped = contract_routes - {normalized}
+    with pytest.raises(AssertionError, match=r"POST /works/\{work_id\}/rate"):
+        _assert_exercised_routes_documented(frozenset({rate_route}), stripped)
+
+
 def test_internal_route_exemptions_are_registered_and_named() -> None:
     live = collect_registered_routes(app)
     for route, reason in INTERNAL_ROUTE_EXEMPTIONS.items():
