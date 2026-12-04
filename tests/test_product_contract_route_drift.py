@@ -46,6 +46,20 @@ C7_EXERCISED_ROUTES: frozenset[tuple[str, str]] = frozenset(
 )
 ACQUISITION_REVIEW_EVIDENCE = ROOT / "tests" / "test_acquisition_review.py"
 
+C6_EXERCISED_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/rating_taxonomy"),
+        ("POST", "/works/{work_id}/rate"),
+        ("GET", "/works/{work_id}/ratings"),
+        ("GET", "/ratings/recent"),
+        ("GET", "/ratings/summary"),
+    }
+)
+COMPANION_APP_API_EVIDENCE = ROOT / "tests" / "test_companion_app_api.py"
+API_DELIVERY_BOUNDARIES_EVIDENCE = ROOT / "tests" / "test_api_delivery_boundaries.py"
+REVIEW_GATES_EVIDENCE = ROOT / "tests" / "test_review_gates.py"
+VARIANT_CANDIDATE_EVIDENCE = ROOT / "tests" / "test_variant_candidate_path_confinement.py"
+
 # Inventory of every method/path pair on ``main.app``. Update when adding routes.
 REGISTERED_ROUTE_INVENTORY: frozenset[tuple[str, str]] = frozenset(
     {
@@ -224,6 +238,13 @@ def test_blank_exemption_reason_rejected() -> None:
         assert_internal_exemptions(bad, live)
 
 
+def test_assert_internal_exemptions_rejects_unregistered_route() -> None:
+    live = collect_registered_routes(app)
+    bogus = {("PATCH", "/not-on-app"): "should not be listed"}
+    with pytest.raises(AssertionError, match="is not a registered route"):
+        assert_internal_exemptions(bogus, live)
+
+
 def test_internal_exempt_routes_are_not_exercised_product_journeys() -> None:
     """Exempt surfaces stay out of the exercised inventory the contract gate enforces."""
     overlap = frozenset(INTERNAL_ROUTE_EXEMPTIONS) & EXERCISED_USER_FACING_ROUTES
@@ -263,6 +284,30 @@ def test_acquisition_review_evidence_exercises_c7_contract_routes() -> None:
     assert re.search(
         r"""\.post\(\s*f?["']/works/[^"']+/acquisition_review""", text
     ), "acquisition review evidence must record owner review via POST /works/.../acquisition_review"
+
+
+def test_companion_and_delivery_evidence_exercises_c6_contract_routes() -> None:
+    """C6 probes must exercise every rating surface declared in PRODUCT_CONTRACT."""
+    assert C6_EXERCISED_ROUTES <= EXERCISED_USER_FACING_ROUTES
+    companion = COMPANION_APP_API_EVIDENCE.read_text(encoding="utf-8")
+    assert re.search(r"""\.get\(\s*["']/rating_taxonomy""", companion)
+    assert re.search(r"""["']/works/[^"']+/rate""", companion)
+    assert re.search(r"""\.get\(\s*["']/works/[^"']+/ratings""", companion)
+    assert re.search(r"""\.get\(\s*["']/ratings/summary""", companion)
+    boundaries = API_DELIVERY_BOUNDARIES_EVIDENCE.read_text(encoding="utf-8")
+    assert re.search(r"""\.get\(\s*["']/ratings/recent""", boundaries)
+
+
+def test_review_gate_evidence_exercises_c8_contract_surfaces() -> None:
+    """C8 cited pytest modules must exercise the review and variant paths they claim."""
+    gates = REVIEW_GATES_EVIDENCE.read_text(encoding="utf-8")
+    assert re.search(r"""\.get\(\s*["']/review["']""", gates)
+    assert re.search(r"""\.get\(\s*["']/review/artists""", gates)
+    assert re.search(r"""\.get\(\s*["']/review/candidate/""", gates)
+    assert re.search(r"""\.get\(\s*["']/review/works""", gates)
+    assert re.search(r"""\.post\(\s*["']/review/works/""", gates)
+    variant = VARIANT_CANDIDATE_EVIDENCE.read_text(encoding="utf-8")
+    assert re.search(r"""/variant_upgrades/[^"']+/candidate_image""", variant)
 
 
 def test_rating_and_review_probes_reference_acceptance_tests() -> None:
