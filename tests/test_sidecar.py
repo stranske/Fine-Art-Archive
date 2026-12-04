@@ -1071,3 +1071,59 @@ def test_parent_derivative_cli_bounded_diagnostic_preserves_inputs(tmp_path):
     assert linked.read_bytes() == before["parent"]
     assert master.read_bytes() == before["master"]
     assert meta_path.read_bytes() == before["meta"]
+
+
+def test_parent_derivative_requires_dropbox_root_to_resolve_path(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
+
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=_synthetic_parent_path(tmp_path)
+    )
+    before = {
+        "parent": linked.read_bytes(),
+        "master": master.read_bytes(),
+        "meta": meta_path.read_bytes(),
+    }
+    meta = sidecar.load_validated(meta_path)
+    with pytest.raises(ParentDerivativeError, match="dropbox root required"):
+        cut_from_sidecar(meta, aspect=1.0, output_path=tmp_path / "out.jpeg")
+    assert linked.read_bytes() == before["parent"]
+    assert master.read_bytes() == before["master"]
+    assert meta_path.read_bytes() == before["meta"]
+
+
+def test_parent_derivative_center_box_rejects_empty_fit(tmp_path):
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        center_box_for_aspect,
+    )
+
+    with pytest.raises(ParentDerivativeError, match="empty"):
+        center_box_for_aspect((1, 1), aspect=100.0)
+
+
+def test_parent_derivative_cli_invalid_sidecar_bounded_diagnostic(tmp_path):
+    bad_meta = tmp_path / "bad-meta.json"
+    bad_meta.write_text("{", encoding="utf-8")
+    out = tmp_path / "out.jpeg"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(CUT_PARENT_DERIVATIVE),
+            "--sidecar",
+            str(bad_meta),
+            "--aspect",
+            "1",
+            "--output",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+    stderr_lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]
+    assert len(stderr_lines) == 1
+    assert stderr_lines[0].startswith("error:")
+    assert not out.exists()

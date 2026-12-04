@@ -16,6 +16,7 @@ master, and sidecar bytes are never modified; only ``--output`` is written.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -54,6 +55,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True, help="Derivative output path")
     args = parser.parse_args(argv)
 
+    import jsonschema
+
     try:
         meta = sidecar.load_validated(args.sidecar)
         aspect = parse_aspect(args.aspect)
@@ -69,6 +72,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except sidecar.SchemaNotFound as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except json.JSONDecodeError as exc:
+        print(f"error: invalid sidecar JSON: {exc}", file=sys.stderr)
+        return 1
+    except jsonschema.ValidationError as exc:
+        print(f"error: sidecar failed schema validation: {exc.message}", file=sys.stderr)
         return 1
 
     print(f"wrote {args.output} (parent crop {box[0]},{box[1]},{box[2]},{box[3]})")
