@@ -15,11 +15,13 @@ import pytest
 
 from fine_art_archive.api.main import HTMX_VERSION, app
 from fine_art_archive.api.route_inventory import (
+    assert_internal_exemptions,
     collect_registered_routes,
     load_product_contract_routes,
     normalize_path_template,
     parse_contract_routes,
     route_documented_in_contract,
+    undocumented_exercised_routes,
 )
 
 # Acceptance modules cited in PRODUCT_CONTRACT C6–C8 (issue #935 evidence probes).
@@ -154,11 +156,7 @@ def _assert_exercised_routes_documented(
     exercised: frozenset[tuple[str, str]],
     contract_routes: frozenset[tuple[str, str]],
 ) -> None:
-    missing = sorted(
-        route
-        for route in exercised
-        if not route_documented_in_contract(route[0], route[1], contract_routes)
-    )
+    missing = undocumented_exercised_routes(exercised, contract_routes)
     assert (
         not missing
     ), "exercised user-facing routes missing from docs/PRODUCT_CONTRACT.md: " + ", ".join(
@@ -205,9 +203,25 @@ def test_real_exercised_rating_route_requires_contract_entry() -> None:
 
 def test_internal_route_exemptions_are_registered_and_named() -> None:
     live = collect_registered_routes(app)
-    for route, reason in INTERNAL_ROUTE_EXEMPTIONS.items():
-        assert route in live, f"exemption {route!r} is not a registered route"
-        assert reason.strip(), f"exemption {route!r} must name why it is omitted"
+    assert_internal_exemptions(INTERNAL_ROUTE_EXEMPTIONS, live)
+
+
+def test_exempt_internal_routes_allowed_without_contract_rows() -> None:
+    """Framework and confinement routes stay registered but need no PRODUCT_CONTRACT line."""
+    contract_routes = load_product_contract_routes(ROOT)
+    for route in INTERNAL_ROUTE_EXEMPTIONS:
+        assert route in REGISTERED_ROUTE_INVENTORY
+        assert not route_documented_in_contract(
+            route[0], route[1], contract_routes
+        ), f"exempt route {route[0]} {route[1]} should not require a contract row"
+
+
+def test_blank_exemption_reason_rejected() -> None:
+    live = collect_registered_routes(app)
+    bad = dict(INTERNAL_ROUTE_EXEMPTIONS)
+    bad[("GET", "/openapi.json")] = "   "
+    with pytest.raises(AssertionError, match="must name why it is omitted"):
+        assert_internal_exemptions(bad, live)
 
 
 def test_internal_exempt_routes_are_not_exercised_product_journeys() -> None:
@@ -218,6 +232,12 @@ def test_internal_exempt_routes_are_not_exercised_product_journeys() -> None:
     ), "internal exemptions must not be scored as exercised journeys: " + ", ".join(
         f"{method} {path}" for method, path in sorted(overlap)
     )
+
+
+def test_undocumented_exercised_routes_lists_only_missing_surfaces() -> None:
+    contract = frozenset({("GET", "/healthz")})
+    exercised = frozenset({("GET", "/healthz"), ("POST", "/works/{}/rate")})
+    assert undocumented_exercised_routes(exercised, contract) == [("POST", "/works/{}/rate")]
 
 
 def test_normalize_path_template_aliases_parameter_names() -> None:

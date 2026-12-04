@@ -48,6 +48,30 @@ def route_documented_in_contract(
     return (method.upper(), normalize_path_template(path)) in contract_routes
 
 
+def undocumented_exercised_routes(
+    exercised: frozenset[tuple[str, str]],
+    contract_routes: frozenset[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Return exercised journeys that have no matching ``METHOD /path`` in the contract."""
+    return sorted(
+        route
+        for route in exercised
+        if not route_documented_in_contract(route[0], route[1], contract_routes)
+    )
+
+
+def assert_internal_exemptions(
+    exemptions: dict[tuple[str, str], str],
+    registered: frozenset[tuple[str, str]],
+) -> None:
+    """Internal surfaces may omit PRODUCT_CONTRACT rows only with an explicit reason."""
+    for route, reason in exemptions.items():
+        if route not in registered:
+            raise AssertionError(f"exemption {route!r} is not a registered route")
+        if not reason.strip():
+            raise AssertionError(f"exemption {route!r} must name why it is omitted")
+
+
 def load_product_contract_routes(repo_root: Path | None = None) -> frozenset[tuple[str, str]]:
     root = repo_root or Path(__file__).resolve().parents[3]
     text = (root / "docs" / "PRODUCT_CONTRACT.md").read_text(encoding="utf-8")
