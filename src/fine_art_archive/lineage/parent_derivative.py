@@ -87,9 +87,6 @@ def derivative_box_for_aspect(
     if height < rh:
         height = float(rh)
         width = height * aspect
-    if width < rw:
-        width = float(rw)
-        height = width / aspect
 
     width = min(width, float(pw))
     height = min(height, float(ph))
