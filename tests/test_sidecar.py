@@ -953,28 +953,22 @@ def test_parent_derivative_parse_aspect_named_and_numeric():
         parse_aspect("-1")
 
 
-def test_parent_derivative_derivative_box_rejects_impossible_aspect_fit():
+@pytest.mark.parametrize(
+    "parent, region, aspect",
+    [
+        ((400, 200), (0, 0, 1, 200), 50.0),
+        ((400, 200), (0, 0, 80, 50), 0.3),
+    ],
+)
+def test_parent_derivative_derivative_box_rejects_impossible_aspect_fit(parent, region, aspect):
+    """Reposition/clamp is attempted before reporting an impossible aspect on the parent."""
     from fine_art_archive.lineage.parent_derivative import (
         ParentDerivativeError,
         derivative_box_for_aspect,
     )
 
     with pytest.raises(ParentDerivativeError, match="cannot fit aspect"):
-        derivative_box_for_aspect((400, 200), (0, 0, 1, 200), aspect=50.0)
-
-
-def test_parent_derivative_derivative_box_repositions_before_impossible_fit():
-    """Clamping reposition is attempted before reporting an impossible aspect on the parent."""
-    from fine_art_archive.lineage.parent_derivative import (
-        ParentDerivativeError,
-        derivative_box_for_aspect,
-    )
-
-    parent = (400, 200)
-    region = (0, 0, 80, 50)
-    aspect = 0.3
-    with pytest.raises(ParentDerivativeError, match="cannot fit aspect"):
-        derivative_box_for_aspect(parent, region, aspect)
+        derivative_box_for_aspect(parent, region, aspect=aspect)
 
 
 def test_parent_derivative_derivative_box_clamps_while_containing_edge_region():
