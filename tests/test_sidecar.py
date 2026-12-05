@@ -1132,6 +1132,36 @@ def test_parent_derivative_preserves_existing_destinations(tmp_path, destination
         assert out.samefile(linked)
 
 
+def test_parent_derivative_save_failure_allows_retry(tmp_path, monkeypatch):
+    from PIL import Image
+
+    from fine_art_archive.lineage.parent_derivative import cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    before = {path: path.read_bytes() for path in (meta_path, master, linked, parent)}
+    meta = sidecar.load_validated(meta_path)
+    out = tmp_path / "out.png"
+
+    def fail_after_writing(_image, output, *, format):
+        assert format == "PNG"
+        output.write(b"partial image")
+        raise OSError("image write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Image.Image, "save", fail_after_writing)
+        with pytest.raises(OSError, match="image write failed"):
+            cut_from_sidecar(meta, aspect=1.0, output_path=out, parent_override=linked)
+    assert not out.exists()
+    assert {path: path.read_bytes() for path in before} == before
+
+    cut_from_sidecar(meta, aspect=1.0, output_path=out, parent_override=linked)
+    with Image.open(out) as rendered:
+        assert rendered.size == (200, 200)
+
+
 def test_parent_derivative_rejects_missing_source_image_block(tmp_path):
     from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
 

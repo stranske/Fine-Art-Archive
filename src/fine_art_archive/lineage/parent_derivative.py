@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
 import re
+from contextlib import suppress
 from pathlib import Path
 
 from fine_art_archive.display.crops import DISPLAY_ASPECTS
@@ -137,8 +139,17 @@ def render_parent_derivative(
         output = output_path.open("xb")
     except FileExistsError as exc:
         raise ParentDerivativeError(f"output already exists: {output_path}") from exc
-    with output:
-        cropped.save(output, format=image_format)
+    created = None
+    try:
+        with output:
+            created = os.fstat(output.fileno())
+            cropped.save(output, format=image_format)
+    except BaseException:
+        # A replacement at this path belongs to another writer.
+        with suppress(OSError):
+            if created is not None and os.path.samestat(created, output_path.lstat()):
+                output_path.unlink()
+        raise
     return x, y, w, h
 
 
