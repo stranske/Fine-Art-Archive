@@ -138,6 +138,9 @@ REGISTERED_ROUTE_INVENTORY: frozenset[tuple[str, str]] = frozenset(
 # Routes the acceptance suite exercises as owner-facing product journeys (#935).
 EXERCISED_USER_FACING_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
+        # C1–C3: browse, e-ink preview and playlist surfaces already named in the contract
+        ("GET", "/works/{work_id}/eink_preview"),
+        ("POST", "/eink/playlists"),
         # C5: companion and feed surfaces
         ("GET", "/healthz"),
         ("GET", "/works"),
@@ -162,6 +165,38 @@ EXERCISED_USER_FACING_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/variant_upgrades"),
         ("POST", "/variant_upgrades/{existing_wid}/decision"),
         ("GET", "/variant_upgrades/{existing_wid}/candidate_image"),
+    }
+)
+
+# Registered routes that are neither exercised product journeys nor internal
+# exemptions: product surfaces the acceptance probes do not yet score.
+OUT_OF_EXERCISED_SCOPE_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/"),
+        ("GET", "/artists"),
+        ("GET", "/dossiers"),
+        ("GET", "/eink/facets"),
+        ("POST", "/eink/playlist/export"),
+        ("POST", "/eink/playlist/preview"),
+        ("GET", "/eink/playlists"),
+        ("DELETE", "/eink/playlists/{playlist_id}"),
+        ("GET", "/eink/targets"),
+        ("GET", "/feed/{playlist_id}/current"),
+        ("GET", "/feed/{playlist_id}/image/{index}"),
+        ("GET", "/feed/{playlist_id}/manifest.json"),
+        ("GET", "/queues"),
+        ("GET", "/queues/{name}"),
+        ("GET", "/works/{work_id}"),
+        ("GET", "/works/{work_id}/deepzoom"),
+        ("GET", "/works/{work_id}/dossier"),
+        ("GET", "/works/{work_id}/dz/{layer}/{level}/{tile}"),
+        ("GET", "/works/{work_id}/full"),
+        ("GET", "/works/{work_id}/image"),
+        ("GET", "/works/{work_id}/modality/{modality}/image"),
+        ("POST", "/works/{work_id}/propose_tags"),
+        ("GET", "/works/{work_id}/research"),
+        ("POST", "/works/{work_id}/research_request"),
+        ("POST", "/works/{work_id}/subject_action"),
     }
 )
 
@@ -196,6 +231,30 @@ def _assert_exercised_routes_documented(
         not missing
     ), "exercised user-facing routes missing from docs/PRODUCT_CONTRACT.md: " + ", ".join(
         f"{method} {path}" for method, path in missing
+    )
+
+
+def _assert_routes_classified(
+    registered: frozenset[tuple[str, str]],
+    exercised: frozenset[tuple[str, str]],
+    exempt: frozenset[tuple[str, str]],
+    out_of_scope: frozenset[tuple[str, str]],
+) -> None:
+    dispositions = {"exercised": exercised, "exempt": exempt, "out_of_scope": out_of_scope}
+    names = sorted(dispositions)
+    for i, left in enumerate(names):
+        for right in names[i + 1 :]:
+            overlap = dispositions[left] & dispositions[right]
+            assert not overlap, f"routes in both {left} and {right}: " + ", ".join(
+                f"{method} {path}" for method, path in sorted(overlap)
+            )
+    unclassified = registered - exercised - exempt - out_of_scope
+    assert not unclassified, "registered routes without a disposition: " + ", ".join(
+        f"{method} {path}" for method, path in sorted(unclassified)
+    )
+    stale = (exercised | exempt | out_of_scope) - registered
+    assert not stale, "classified routes not registered: " + ", ".join(
+        f"{method} {path}" for method, path in sorted(stale)
     )
 
 
@@ -382,25 +441,43 @@ def test_exercised_c5_healthz_route_requires_contract_entry() -> None:
         _assert_exercised_routes_documented(frozenset({healthz_route}), stripped)
 
 
-def test_route_only_in_registered_inventory_fails_classification() -> None:
-    """Adding a route to REGISTERED_ROUTE_INVENTORY without contract entry must fail.
+def test_every_registered_route_has_one_disposition() -> None:
+    live = collect_registered_routes(app)
+    assert live >= EXERCISED_USER_FACING_ROUTES
+    _assert_routes_classified(
+        live,
+        EXERCISED_USER_FACING_ROUTES,
+        frozenset(INTERNAL_ROUTE_EXEMPTIONS),
+        OUT_OF_EXERCISED_SCOPE_ROUTES,
+    )
 
-    This regression proves that the guard catches routes that are registered but
-    not documented in PRODUCT_CONTRACT and not in the internal exemptions list.
-    """
-    # Pick a route that's in REGISTERED_ROUTE_INVENTORY but not in the contract
-    # and not in INTERNAL_ROUTE_EXEMPTIONS
-    test_route = ("GET", "/artists")
-    assert test_route in REGISTERED_ROUTE_INVENTORY
-    assert test_route not in INTERNAL_ROUTE_EXEMPTIONS
-    contract_routes = load_product_contract_routes(ROOT)
-    # This route should not be in the contract
-    assert not route_documented_in_contract(
-        test_route[0], test_route[1], contract_routes
-    ), f"test route {test_route[0]} {test_route[1]} should not be in contract for this test"
-    # If we tried to add it to EXERCISED_USER_FACING_ROUTES, it would fail
-    with pytest.raises(AssertionError, match="missing from docs/PRODUCT_CONTRACT"):
-        _assert_exercised_routes_documented(
-            EXERCISED_USER_FACING_ROUTES | {test_route},
-            contract_routes,
+
+def test_route_only_in_registered_inventory_fails_classification() -> None:
+    """A route added to the snapshot without a disposition must fail classification."""
+    with pytest.raises(AssertionError, match=r"without a disposition: GET /__new_route__"):
+        _assert_routes_classified(
+            REGISTERED_ROUTE_INVENTORY | {("GET", "/__new_route__")},
+            EXERCISED_USER_FACING_ROUTES,
+            frozenset(INTERNAL_ROUTE_EXEMPTIONS),
+            OUT_OF_EXERCISED_SCOPE_ROUTES,
+        )
+
+
+def test_overlapping_dispositions_fail_classification() -> None:
+    with pytest.raises(AssertionError, match=r"routes in both exempt and out_of_scope: GET /docs"):
+        _assert_routes_classified(
+            REGISTERED_ROUTE_INVENTORY,
+            EXERCISED_USER_FACING_ROUTES,
+            frozenset(INTERNAL_ROUTE_EXEMPTIONS),
+            OUT_OF_EXERCISED_SCOPE_ROUTES | {("GET", "/docs")},
+        )
+
+
+def test_unregistered_classified_route_fails_classification() -> None:
+    with pytest.raises(AssertionError, match=r"classified routes not registered: GET /gone"):
+        _assert_routes_classified(
+            REGISTERED_ROUTE_INVENTORY,
+            EXERCISED_USER_FACING_ROUTES | {("GET", "/gone")},
+            frozenset(INTERNAL_ROUTE_EXEMPTIONS),
+            OUT_OF_EXERCISED_SCOPE_ROUTES,
         )
