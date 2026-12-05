@@ -138,13 +138,20 @@ REGISTERED_ROUTE_INVENTORY: frozenset[tuple[str, str]] = frozenset(
 # Routes the acceptance suite exercises as owner-facing product journeys (#935).
 EXERCISED_USER_FACING_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
-        ("GET", "/acquisitions"),
-        ("POST", "/works/{work_id}/acquisition_review"),
+        # C5: companion and feed surfaces
+        ("GET", "/healthz"),
+        ("GET", "/works"),
+        ("GET", "/feed/{playlist_id}/next"),
+        # C6: rating surfaces
         ("GET", "/rating_taxonomy"),
         ("POST", "/works/{work_id}/rate"),
         ("GET", "/works/{work_id}/ratings"),
         ("GET", "/ratings/recent"),
         ("GET", "/ratings/summary"),
+        # C7: acquisition review surfaces
+        ("GET", "/acquisitions"),
+        ("POST", "/works/{work_id}/acquisition_review"),
+        # C8: review gates
         ("GET", "/review"),
         ("GET", "/review/{gate_name}"),
         ("GET", "/review/artists"),
@@ -361,3 +368,39 @@ def test_collect_registered_routes_ignores_incomplete_route_objects() -> None:
 
     routes = collect_registered_routes(type("App", (), {"routes": [_BareRoute(), _HeadOnly()]}))
     assert routes == frozenset()
+
+
+def test_exercised_c5_healthz_route_requires_contract_entry() -> None:
+    """Deliberate-break on a C5 journey outside C6–C8: healthz must stay in PRODUCT_CONTRACT."""
+    healthz_route = ("GET", "/healthz")
+    assert healthz_route in EXERCISED_USER_FACING_ROUTES
+    contract_routes = load_product_contract_routes(ROOT)
+    normalized = (healthz_route[0], normalize_path_template(healthz_route[1]))
+    assert normalized in contract_routes
+    stripped = contract_routes - {normalized}
+    with pytest.raises(AssertionError, match=r"GET /healthz"):
+        _assert_exercised_routes_documented(frozenset({healthz_route}), stripped)
+
+
+def test_route_only_in_registered_inventory_fails_classification() -> None:
+    """Adding a route to REGISTERED_ROUTE_INVENTORY without contract entry must fail.
+
+    This regression proves that the guard catches routes that are registered but
+    not documented in PRODUCT_CONTRACT and not in the internal exemptions list.
+    """
+    # Pick a route that's in REGISTERED_ROUTE_INVENTORY but not in the contract
+    # and not in INTERNAL_ROUTE_EXEMPTIONS
+    test_route = ("GET", "/artists")
+    assert test_route in REGISTERED_ROUTE_INVENTORY
+    assert test_route not in INTERNAL_ROUTE_EXEMPTIONS
+    contract_routes = load_product_contract_routes(ROOT)
+    # This route should not be in the contract
+    assert not route_documented_in_contract(
+        test_route[0], test_route[1], contract_routes
+    ), f"test route {test_route[0]} {test_route[1]} should not be in contract for this test"
+    # If we tried to add it to EXERCISED_USER_FACING_ROUTES, it would fail
+    with pytest.raises(AssertionError, match="missing from docs/PRODUCT_CONTRACT"):
+        _assert_exercised_routes_documented(
+            EXERCISED_USER_FACING_ROUTES | {test_route},
+            contract_routes,
+        )
