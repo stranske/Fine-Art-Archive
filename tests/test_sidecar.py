@@ -1169,6 +1169,37 @@ def test_parent_derivative_center_box_rejects_empty_fit(tmp_path):
         center_box_for_aspect((1, 1), aspect=100.0)
 
 
+def test_parent_derivative_derivative_box_rejects_empty_on_tiny_parent():
+    """Extreme aspect on a 1×1 parent cannot round to a non-empty derivative box."""
+    from fine_art_archive.lineage.parent_derivative import (
+        ParentDerivativeError,
+        derivative_box_for_aspect,
+    )
+
+    with pytest.raises(ParentDerivativeError, match="empty"):
+        derivative_box_for_aspect((1, 1), (0, 0, 1, 1), aspect=50.0)
+
+
+def test_parent_derivative_cli_schema_validation_bounded_diagnostic(tmp_path):
+    meta_path = tmp_path / "incomplete-meta.json"
+    meta_path.write_text(
+        json.dumps({"work_id": "4f3a2b8-after-the-bullfight-cassatt", "schema_version": "1.0"}),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out.jpeg"
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(meta_path),
+        "--aspect",
+        "1",
+        "--output",
+        str(out),
+    )
+    line = _assert_bounded_cli_failure(proc, out)
+    assert "schema validation" in line
+
+
 def test_parent_derivative_cli_invalid_sidecar_bounded_diagnostic(tmp_path):
     bad_meta = tmp_path / "bad-meta.json"
     bad_meta.write_text("{", encoding="utf-8")
