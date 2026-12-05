@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     import jsonschema
+    from PIL import Image
 
     try:
         meta = sidecar.load_validated(args.sidecar)
@@ -67,21 +68,24 @@ def main(argv: list[str] | None = None) -> int:
             dropbox_root=args.dropbox_root,
             parent_override=args.parent,
         )
-    except ParentDerivativeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    except sidecar.SchemaNotFound as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    except json.JSONDecodeError as exc:
-        print(f"error: invalid sidecar JSON: {exc}", file=sys.stderr)
-        return 1
+    except (
+        ParentDerivativeError,
+        sidecar.SchemaNotFound,
+        OSError,
+        Image.DecompressionBombError,
+    ) as exc:
+        message = str(exc)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        message = f"invalid sidecar JSON: {exc}"
     except jsonschema.ValidationError as exc:
-        print(f"error: sidecar failed schema validation: {exc.message}", file=sys.stderr)
-        return 1
+        message = f"sidecar failed schema validation: {exc.message}"
+    else:
+        print(f"wrote {args.output} (parent crop {box[0]},{box[1]},{box[2]},{box[3]})")
+        return 0
 
-    print(f"wrote {args.output} (parent crop {box[0]},{box[1]},{box[2]},{box[3]})")
-    return 0
+    detail = "".join(char if char.isprintable() else " " for char in message[:240])
+    print(f"error: {detail}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -21,7 +22,10 @@ def parse_crop_region(value: str) -> tuple[int, int, int, int]:
         raise ParentDerivativeError(
             "crop_region must be four comma-separated non-negative integers: x,y,w,h"
         )
-    x, y, w, h = (int(g) for g in match.groups())
+    try:
+        x, y, w, h = (int(g) for g in match.groups())
+    except ValueError as exc:
+        raise ParentDerivativeError("crop_region coordinates are too large") from exc
     if w < 1 or h < 1:
         raise ParentDerivativeError("crop_region width and height must be at least 1")
     return x, y, w, h
@@ -30,20 +34,22 @@ def parse_crop_region(value: str) -> tuple[int, int, int, int]:
 def parse_aspect(value: str) -> float:
     """Parse a display aspect name (`16:9`) or a positive width/height ratio."""
     text = value.strip()
-    if text in DISPLAY_ASPECTS:
-        return DISPLAY_ASPECTS[text]
-    if ":" in text:
-        left, right = text.split(":", 1)
-        num, den = float(left), float(right)
-        if den <= 0:
-            raise ParentDerivativeError(f"aspect denominator must be positive: {value!r}")
-        return num / den
+    denominator = 1.0
     try:
-        ratio = float(text)
+        if text in DISPLAY_ASPECTS:
+            numerator = DISPLAY_ASPECTS[text]
+        elif ":" in text:
+            left, right = text.split(":", 1)
+            numerator, denominator = float(left), float(right)
+        else:
+            numerator = float(text)
     except ValueError as exc:
-        raise ParentDerivativeError(f"unsupported aspect {value!r}") from exc
-    if ratio <= 0:
-        raise ParentDerivativeError(f"aspect ratio must be positive: {value!r}")
+        raise ParentDerivativeError("unsupported aspect") from exc
+    if not math.isfinite(denominator) or denominator <= 0:
+        raise ParentDerivativeError("aspect denominator must be positive and finite")
+    ratio = numerator / denominator
+    if not math.isfinite(ratio) or ratio <= 0:
+        raise ParentDerivativeError("aspect ratio must be positive and finite")
     return ratio
 
 
@@ -54,8 +60,7 @@ def _region_inside_parent(parent_size: tuple[int, int], region: tuple[int, int, 
         raise ParentDerivativeError(f"crop_region {x},{y},{w},{h} is outside parent {pw}x{ph}")
 
 
-def center_box_for_aspect(parent_size: tuple[int, int], aspect: float) -> tuple[int, int, int, int]:
-    """Largest aspect-matching box inside the parent, centered on the image."""
+def _largest_box_size(parent_size: tuple[int, int], aspect: float) -> tuple[int, int]:
     pw, ph = parent_size
     if pw / ph >= aspect:
         h = ph
@@ -65,9 +70,14 @@ def center_box_for_aspect(parent_size: tuple[int, int], aspect: float) -> tuple[
         h = int(round(w / aspect))
     if w < 1 or h < 1:
         raise ParentDerivativeError("computed derivative box is empty")
-    x = (pw - w) // 2
-    y = (ph - h) // 2
-    return x, y, w, h
+    return w, h
+
+
+def center_box_for_aspect(parent_size: tuple[int, int], aspect: float) -> tuple[int, int, int, int]:
+    """Largest aspect-matching box inside the parent, centered on the image."""
+    pw, ph = parent_size
+    w, h = _largest_box_size(parent_size, aspect)
+    return (pw - w) // 2, (ph - h) // 2, w, h
 
 
 def derivative_box_for_aspect(
@@ -79,42 +89,12 @@ def derivative_box_for_aspect(
     pw, ph = parent_size
     _region_inside_parent(parent_size, region)
     rx, ry, rw, rh = region
-    cx = rx + rw / 2.0
-    cy = ry + rh / 2.0
+    w, h = _largest_box_size(parent_size, aspect)
+    if w < rw or h < rh:
+        raise ParentDerivativeError("cannot fit aspect on parent while containing crop_region")
 
-    width = float(rw)
-    height = width / aspect
-    if height < rh:
-        height = float(rh)
-        width = height * aspect
-
-    width = min(width, float(pw))
-    height = min(height, float(ph))
-    if width / height > aspect:
-        width = height * aspect
-    else:
-        height = width / aspect
-
-    x = int(round(cx - width / 2.0))
-    y = int(round(cy - height / 2.0))
-    w = int(round(width))
-    h = int(round(height))
-    if w < 1 or h < 1:
-        raise ParentDerivativeError("computed derivative box is empty")
-
-    x = max(0, min(x, pw - w))
-    y = max(0, min(y, ph - h))
-    if x > rx or y > ry or x + w < rx + rw or y + h < ry + rh:
-        x = max(0, min(rx, pw - w))
-        y = max(0, min(ry, ph - h))
-        if x + w < rx + rw:
-            x = max(0, rx + rw - w)
-        if y + h < ry + rh:
-            y = max(0, ry + rh - h)
-    if x + w > pw or y + h > ph or x > rx or y > ry or x + w < rx + rw or y + h < ry + rh:
-        raise ParentDerivativeError(
-            f"cannot fit aspect {aspect:.4f} on parent while containing crop_region"
-        )
+    x = max(0, min(rx - (w - rw) // 2, pw - w))
+    y = max(0, min(ry - (h - rh) // 2, ph - h))
     return x, y, w, h
 
 
@@ -139,8 +119,8 @@ def render_parent_derivative(
 
     output_path = Path(output_path)
 
-    with Image.open(parent_path) as parent:
-        parent = parent.convert("RGB")
+    with Image.open(parent_path) as source:
+        parent = source.convert("RGB")
         pw, ph = parent.size
         if respect_crop_region:
             region = parse_crop_region(crop_region)
@@ -149,8 +129,16 @@ def render_parent_derivative(
             x, y, w, h = center_box_for_aspect((pw, ph), aspect)
         cropped = parent.crop((x, y, x + w, y + h))
 
+    image_format = Image.registered_extensions().get(output_path.suffix.lower())
+    if image_format not in Image.SAVE:
+        raise ParentDerivativeError("unsupported output image extension")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    cropped.save(output_path)
+    try:
+        output = output_path.open("xb")
+    except FileExistsError as exc:
+        raise ParentDerivativeError(f"output already exists: {output_path}") from exc
+    with output:
+        cropped.save(output, format=image_format)
     return x, y, w, h
 
 
@@ -175,7 +163,17 @@ def resolve_source_parent(
         raise ParentDerivativeError("source_image.path is missing")
     if dropbox_root is None:
         raise ParentDerivativeError("dropbox root required to resolve source_image.path")
-    path = (Path(dropbox_root).expanduser() / rel).resolve()
+    if Path(rel).is_absolute() or "\x00" in rel:
+        raise ParentDerivativeError("source_image.path must be a valid relative path")
+    try:
+        root = Path(dropbox_root).expanduser().resolve()
+        path = (root / rel).resolve()
+    except RuntimeError as exc:
+        raise ParentDerivativeError(
+            "could not resolve source_image.path under the Dropbox root"
+        ) from exc
+    if not path.is_relative_to(root):
+        raise ParentDerivativeError("source_image.path resolves outside the Dropbox root")
     if not path.is_file():
         raise ParentDerivativeError(f"parent image not found: {path}")
     return path

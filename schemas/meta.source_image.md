@@ -63,8 +63,7 @@ and a non-zero exit code; inputs are left unchanged.
 
 ## Coordinate example
 
-Parent: 3200×1800 px. Sidecar records `crop_region: 400,200,1600,900` (a 16:9
-window that became the master). A new 9:16 panel needs a portrait box on the
-parent that still includes that 1600×900 window; the derivative command expands
-around the recorded rectangle to 9:16 without reading the archived master
-pixels.
+In a 3200×1800 px parent, the sidecar records `crop_region: 400,200,800,450`.
+For a 9:16 derivative, the command uses the full parent height and rounds the
+width to 1012 px. The resulting crop `294,0,1012,1800` contains the entire
+recorded region.

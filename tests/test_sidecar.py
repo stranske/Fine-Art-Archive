@@ -913,6 +913,25 @@ def test_parent_derivative_recorded_region_affects_framing(tmp_path):
     assert restored.read_bytes() == left_bytes
 
 
+def test_parent_derivative_uses_largest_fitting_box(tmp_path):
+    from PIL import Image
+
+    from fine_art_archive.lineage.parent_derivative import cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, _, linked = _synthetic_work_tree(
+        tmp_path, crop_region="100,50,100,100", parent_path=parent
+    )
+    out = tmp_path / "square.png"
+    box = cut_from_sidecar(
+        sidecar.load_validated(meta_path), aspect=1.0, output_path=out, parent_override=linked
+    )
+
+    assert box == (50, 0, 200, 200)
+    with Image.open(out) as rendered:
+        assert rendered.size == (200, 200)
+
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CUT_PARENT_DERIVATIVE = REPO_ROOT / "scripts" / "cut_parent_derivative.py"
 
@@ -934,6 +953,7 @@ def _assert_bounded_cli_failure(proc: subprocess.CompletedProcess[str], out_path
     stderr_lines = [line for line in proc.stderr.strip().splitlines() if line.strip()]
     assert len(stderr_lines) == 1
     assert stderr_lines[0].startswith("error:")
+    assert len(stderr_lines[0]) <= 247
     assert not out_path.exists()
     return stderr_lines[0]
 
@@ -951,6 +971,23 @@ def test_parent_derivative_parse_aspect_named_and_numeric():
         parse_aspect("1:0")
     with pytest.raises(ParentDerivativeError, match="positive"):
         parse_aspect("-1")
+
+
+@pytest.mark.parametrize(
+    "aspect", ["x:2", "0:2", "-1:2", "nan", "inf", "nan:2", "1:inf", "1e308:1e-308"]
+)
+def test_parent_derivative_rejects_invalid_aspect(aspect):
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, parse_aspect
+
+    with pytest.raises(ParentDerivativeError, match="aspect"):
+        parse_aspect(aspect)
+
+
+def test_parent_derivative_rejects_unconvertible_crop_coordinate():
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, parse_crop_region
+
+    with pytest.raises(ParentDerivativeError, match="crop_region"):
+        parse_crop_region(f"{'9' * 5000},0,1,1")
 
 
 @pytest.mark.parametrize(
@@ -1032,6 +1069,69 @@ def test_parent_derivative_resolve_parent_via_dropbox_root(tmp_path):
     assert out.is_file()
 
 
+@pytest.mark.parametrize("escape", ["absolute", "traversal", "symlink"])
+def test_parent_derivative_rejects_recorded_parent_outside_root(tmp_path, escape):
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    root = tmp_path / "dropbox"
+    meta_path, master, linked = _synthetic_work_tree(
+        root, crop_region="0,0,100,200", parent_path=parent
+    )
+    meta = sidecar.load_validated(meta_path)
+    if escape == "absolute":
+        meta["source_image"]["path"] = str(parent)
+    elif escape == "traversal":
+        meta["source_image"]["path"] = "../parent.png"
+    else:
+        (root / "Photos").symlink_to(tmp_path, target_is_directory=True)
+    sidecar.write(meta_path, meta)
+    before = {path: path.read_bytes() for path in (meta_path, master, linked, parent)}
+    out = tmp_path / "out.png"
+
+    with pytest.raises(ParentDerivativeError, match=r"source_image\.path"):
+        cut_from_sidecar(meta, aspect=1.0, output_path=out, dropbox_root=root)
+    assert not out.exists()
+    assert {path: path.read_bytes() for path in before} == before
+
+    assert cut_from_sidecar(
+        meta, aspect=1.0, output_path=out, dropbox_root=root, parent_override=parent
+    ) == (0, 0, 200, 200)
+    assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.parametrize("destination", ["existing", "parent", "master", "hardlink", "symlink"])
+def test_parent_derivative_preserves_existing_destinations(tmp_path, destination):
+    from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
+
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    out = tmp_path / "out.png"
+    if destination == "existing":
+        out.write_bytes(b"existing derivative")
+    elif destination == "parent":
+        out = linked
+    elif destination == "master":
+        out = master
+    elif destination == "hardlink":
+        out.hardlink_to(linked)
+    else:
+        out.symlink_to(meta_path)
+    before = {path: path.read_bytes() for path in (out, meta_path, master, linked, parent)}
+
+    with pytest.raises(ParentDerivativeError, match="output already exists"):
+        cut_from_sidecar(
+            sidecar.load_validated(meta_path), aspect=1.0, output_path=out, parent_override=linked
+        )
+    assert {path: path.read_bytes() for path in before} == before
+    if destination == "symlink":
+        assert out.readlink() == meta_path
+    if destination == "hardlink":
+        assert out.samefile(linked)
+
+
 def test_parent_derivative_rejects_missing_source_image_block(tmp_path):
     from fine_art_archive.lineage.parent_derivative import ParentDerivativeError, cut_from_sidecar
 
@@ -1110,6 +1210,80 @@ def test_parent_derivative_cli_writes_derivative(tmp_path):
         w, h = rendered.size
     assert abs((w / h) - (9 / 16)) < 0.02
     assert proc.stdout.strip().startswith("wrote ")
+
+
+def test_parent_derivative_cli_documented_portrait_crop(tmp_path):
+    from PIL import Image
+
+    parent = tmp_path / "parent.png"
+    Image.new("RGB", (3200, 1800)).save(parent)
+    meta_path, _, linked = _synthetic_work_tree(
+        tmp_path, crop_region="400,200,800,450", parent_path=parent
+    )
+    out = tmp_path / "portrait.jpeg"
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(meta_path),
+        "--parent",
+        str(linked),
+        "--aspect",
+        "9:16",
+        "--output",
+        str(out),
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == f"wrote {out} (parent crop 294,0,1012,1800)"
+    with Image.open(out) as image:
+        assert image.size == (1012, 1800)
+
+
+@pytest.mark.parametrize(
+    "failure, diagnostic",
+    [
+        ("corrupt parent", "cannot identify image file"),
+        ("missing sidecar", "No such file"),
+        ("invalid UTF-8", "invalid sidecar JSON"),
+        ("x:2", "unsupported aspect"),
+        ("nan", "positive and finite"),
+        ("blocked output", "File exists"),
+        ("unsupported extension", "unsupported output image extension"),
+    ],
+)
+def test_parent_derivative_cli_expected_failure_preserves_inputs(tmp_path, failure, diagnostic):
+    parent = _synthetic_parent_path(tmp_path)
+    meta_path, master, linked = _synthetic_work_tree(
+        tmp_path, crop_region="0,0,100,200", parent_path=parent
+    )
+    selected_sidecar = meta_path
+    out = tmp_path / "out.jpeg"
+    aspect = "1"
+    if failure == "corrupt parent":
+        linked.write_bytes(b"not an image")
+    elif failure == "missing sidecar":
+        selected_sidecar = tmp_path / "missing.json"
+    elif failure == "invalid UTF-8":
+        meta_path.write_bytes(b"\xff")
+    elif failure == "blocked output":
+        out = master / "out.jpeg"
+    elif failure == "unsupported extension":
+        out = tmp_path / "out.unknown"
+    else:
+        aspect = failure
+    before = {path: path.read_bytes() for path in (meta_path, master, linked, parent)}
+    proc = _run_cut_parent_derivative(
+        tmp_path,
+        "--sidecar",
+        str(selected_sidecar),
+        "--parent",
+        str(linked),
+        "--aspect",
+        aspect,
+        "--output",
+        str(out),
+    )
+    assert diagnostic in _assert_bounded_cli_failure(proc, out)
+    assert {path: path.read_bytes() for path in before} == before
 
 
 def test_parent_derivative_cli_bounded_diagnostic_preserves_inputs(tmp_path):
