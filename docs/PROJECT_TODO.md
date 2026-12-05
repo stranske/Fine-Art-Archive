@@ -53,14 +53,28 @@ The parent and the crop are two different images, so keeping one copy of each al
 satisfies "one version of each file". `crop_region` remains valuable for **re-cutting a new
 aspect ratio** from the parent and for provenance.
 
-## 3. Nothing reads `source_image`, `crop_region`, or `files.variant_of` — **machine (partly done)**
+## 3. Lineage fields declared but mostly unread — **machine (partly done)**
 
-All three are now declared in `schemas/meta.schema.json` and populated (898 / 46 / 96), and
-no code reads any of them. This project has now shipped an undeclared-and-unread lineage
-field three times (`derived_from` 27, `files.variant_of` 96, `source_image` 898).
+`source_image`, `crop_region`, and `files.variant_of` are declared in
+`schemas/meta.schema.json` and populated (898 / 46 / 96). **`crop_region` and
+`source_image.path` are now read** by `scripts/cut_parent_derivative.py`; nothing in this
+repo yet consumes `files.variant_of`. Historically this project shipped undeclared-and-unread
+lineage fields three times (`derived_from` 27, `files.variant_of` 96, `source_image` 898).
 
-- **Do:** add a consumer for `crop_region` — cut a new device aspect from the parent using
-  the recorded region as the starting frame.
+- **Done (repo):** `scripts/cut_parent_derivative.py` reads validated sidecars through
+  `fine_art_archive.sidecar`, resolves `source_image.path` under a Dropbox root (or
+  `--parent`), and writes only to an explicit `--output`. Coordinate semantics live in
+  `schemas/meta.source_image.md`. Synthetic regression:
+  `pytest -q tests/test_sidecar.py tests/test_crop_siblings.py -k parent_derivative -m "not slow" --cov=fine_art_archive.lineage.parent_derivative --cov=fine_art_archive.sidecar --cov-report=term-missing --cov-fail-under=0`.
+
+  ```bash
+  # Synthetic layout: 400x200 parent (red left / blue right), crop_region on the left
+  python3 scripts/cut_parent_derivative.py \
+    --sidecar /tmp/fixture/works/demo/meta.json \
+    --parent /tmp/fixture/parent.png \
+    --aspect 9:16 \
+    --output /tmp/fixture/portrait.jpeg
+  ```
 - **Drift detection: done (2026-08-19), in two halves.** CI cannot scan the corpus — it
   lives outside the repo and no runner can see it — so the two directions are split:
   `tests/test_sidecar.py::test_lineage_field_stays_declared` fails in CI if a schema edit
