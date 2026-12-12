@@ -20,17 +20,30 @@ LEGACY_OPENAI_PIN = "gpt-5.2"
 NOT_A_PIN_MARKER = "model-pin: not-a-pin"
 
 
-def test_llm_slots_has_no_stale_openai_pin_without_not_a_pin_marker() -> None:
-    """Acceptance: grep -nF 'gpt-5.2' config/llm_slots.json (only not-a-pin lines allowed)."""
-    lines = LLM_SLOTS_PATH.read_text(encoding="utf-8").splitlines()
-    stale_lines = [
+def unmarked_legacy_pin_lines(contents: str) -> list[str]:
+    return [
         f"{line_number}:{line}"
-        for line_number, line in enumerate(lines, start=1)
+        for line_number, line in enumerate(contents.split("\n"), start=1)
         if LEGACY_OPENAI_PIN in line and NOT_A_PIN_MARKER not in line
     ]
+
+
+def test_llm_slots_has_no_stale_openai_pin_without_not_a_pin_marker() -> None:
+    """Acceptance: grep -nF 'gpt-5.2' config/llm_slots.json (only not-a-pin lines allowed)."""
+    stale_lines = unmarked_legacy_pin_lines(
+        LLM_SLOTS_PATH.read_text(encoding="utf-8", newline="\n")
+    )
     assert not stale_lines, "Unmarked legacy OpenAI pins in config/llm_slots.json:\n" + "\n".join(
         stale_lines
     )
+
+
+def test_stale_pin_exemption_applies_only_to_the_matching_line() -> None:
+    example_line = f"example: {LEGACY_OPENAI_PIN}\u2028{NOT_A_PIN_MARKER}"
+    active_line = f"model: {LEGACY_OPENAI_PIN}"
+    contents = f"{example_line}\n{active_line}\n{NOT_A_PIN_MARKER}\n"
+
+    assert unmarked_legacy_pin_lines(contents) == [f"2:{active_line}"]
 
 
 def test_llm_slots_slot1_has_requested_openai_pin() -> None:
