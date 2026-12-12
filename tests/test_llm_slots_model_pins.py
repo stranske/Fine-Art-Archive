@@ -10,7 +10,7 @@ from tools.llm_registry import (
     ENV_MODEL_REGISTRY_CONFIG,
     ENV_SLOT_CONFIG,
     SlotDefinition,
-    load_slot_config,
+    resolve_slots,
     select_model_for_profile,
 )
 
@@ -20,17 +20,16 @@ LEGACY_OPENAI_PIN = "gpt-5.2"
 NOT_A_PIN_MARKER = "model-pin: not-a-pin"
 
 
-def _lines_with_legacy_openai_pin() -> list[str]:
-    text = LLM_SLOTS_PATH.read_text(encoding="utf-8")
-    return [line for line in text.splitlines() if LEGACY_OPENAI_PIN in line]
-
-
 def test_llm_slots_has_no_stale_openai_pin_without_not_a_pin_marker() -> None:
     """Acceptance: grep -nF 'gpt-5.2' config/llm_slots.json (only not-a-pin lines allowed)."""
-    stale_lines = [line for line in _lines_with_legacy_openai_pin() if NOT_A_PIN_MARKER not in line]
-    assert stale_lines == [], (
-        "config/llm_slots.json lines containing gpt-5.2 must include "
-        f"'{NOT_A_PIN_MARKER}' or be removed"
+    lines = LLM_SLOTS_PATH.read_text(encoding="utf-8").splitlines()
+    stale_lines = [
+        f"{line_number}:{line}"
+        for line_number, line in enumerate(lines, start=1)
+        if LEGACY_OPENAI_PIN in line and NOT_A_PIN_MARKER not in line
+    ]
+    assert not stale_lines, "Unmarked legacy OpenAI pins in config/llm_slots.json:\n" + "\n".join(
+        stale_lines
     )
 
 
@@ -48,6 +47,9 @@ def test_bundled_openai_slot_uses_reviewed_selection(
 ) -> None:
     monkeypatch.delenv(ENV_SLOT_CONFIG, raising=False)
     monkeypatch.delenv(ENV_MODEL_REGISTRY_CONFIG, raising=False)
+    monkeypatch.delenv("LANGCHAIN_MODEL", raising=False)
+    monkeypatch.delenv("LANGCHAIN_SLOT1_MODEL", raising=False)
+    monkeypatch.delenv("LANGCHAIN_SLOT1_PROVIDER", raising=False)
 
     data = json.loads(LLM_SLOTS_PATH.read_text(encoding="utf-8"))
     slot_name = "bundled-openai"
@@ -59,6 +61,6 @@ def test_bundled_openai_slot_uses_reviewed_selection(
     reviewed_model = select_model_for_profile(provider="openai")
     assert reviewed_model, "expected a reviewed OpenAI selection in the bundled registry"
 
-    slots = load_slot_config()
+    slots = resolve_slots()
     assert slots, "expected the bundled config to resolve at least one slot"
     assert slots[0] == SlotDefinition(name=slot_name, provider="openai", model=reviewed_model)
