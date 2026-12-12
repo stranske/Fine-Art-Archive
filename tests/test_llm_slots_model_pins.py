@@ -3,6 +3,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from tools.llm_registry import (
+    ENV_MODEL_REGISTRY_CONFIG,
+    ENV_SLOT_CONFIG,
+    SlotDefinition,
+    load_slot_config,
+    select_model_for_profile,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LLM_SLOTS_PATH = REPO_ROOT / "config" / "llm_slots.json"
 LEGACY_OPENAI_PIN = "gpt-5.2"
@@ -23,10 +33,22 @@ def test_llm_slots_has_no_stale_openai_pin_without_not_a_pin_marker() -> None:
     )
 
 
-def test_llm_slots_slot1_openai_uses_current_catalog_pin() -> None:
+def test_llm_slots_slot1_has_requested_openai_pin() -> None:
     data = json.loads(LLM_SLOTS_PATH.read_text(encoding="utf-8"))
     slots = data.get("slots") or []
     assert slots, "expected at least one slot in config/llm_slots.json"
     slot1 = slots[0]
     assert slot1.get("provider") == "openai"
     assert slot1.get("model") == "gpt-5.5"
+
+
+def test_bundled_openai_slot_uses_reviewed_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(ENV_SLOT_CONFIG, raising=False)
+    monkeypatch.delenv(ENV_MODEL_REGISTRY_CONFIG, raising=False)
+
+    reviewed_model = select_model_for_profile(provider="openai")
+    assert reviewed_model, "expected a reviewed OpenAI selection in the bundled registry"
+
+    slots = load_slot_config()
+    assert slots, "expected the bundled config to resolve at least one slot"
+    assert slots[0] == SlotDefinition(name="slot1", provider="openai", model=reviewed_model)
