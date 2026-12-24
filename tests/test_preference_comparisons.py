@@ -79,6 +79,11 @@ def _ranking(client: TestClient, work_ids: tuple[str, ...] = FOUR) -> list[str]:
     return [row["work_id"] for row in body["ranking"]]
 
 
+def _ranking_strengths(client: TestClient, work_ids: tuple[str, ...] = FOUR) -> list[float]:
+    body = client.get("/preference/comparisons/summary?" + _qs(work_ids)).json()
+    return [float(row["strength"]) for row in body["ranking"]]
+
+
 def test_ranking_follows_the_picks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     a, b, c, d = FOUR
 
@@ -87,12 +92,18 @@ def test_ranking_follows_the_picks(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     for winner, loser in ((a, b), (b, c), (c, d)):
         assert _pick(client, winner, loser) == 200
     assert _ranking(client) == [a, b, c, d]
+    forward_strengths = _ranking_strengths(client)
+    assert forward_strengths == sorted(forward_strengths, reverse=True)
+    assert forward_strengths[0] > forward_strengths[-1]
 
     _stage_compare_tree(tmp_path / "reverse", monkeypatch)
     client = TestClient(main.app)
     for winner, loser in ((d, c), (c, b), (b, a)):
         assert _pick(client, winner, loser) == 200
     assert _ranking(client) == [d, c, b, a]
+    reverse_strengths = _ranking_strengths(client)
+    assert reverse_strengths == sorted(reverse_strengths, reverse=True)
+    assert reverse_strengths[0] > reverse_strengths[-1]
 
 
 def test_unlinked_groups_are_not_ranked_together(client: TestClient) -> None:
@@ -140,6 +151,28 @@ def test_next_pair_null_when_every_pair_was_asked(client: TestClient) -> None:
     body = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
     assert body["pair"] is None
     assert body["comparisons_done"] == len(all_pairs)
+
+
+def test_post_storage_swap_inverts_ranking(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deliberate-break guard: swapping winner/loser when storing reverses ranking."""
+    real_append = main._append_preference_comparison_event
+
+    def swapped_append(event: dict) -> None:
+        real_append(
+            {
+                "ts": event["ts"],
+                "winner": event["loser"],
+                "loser": event["winner"],
+            }
+        )
+
+    monkeypatch.setattr(main, "_append_preference_comparison_event", swapped_append)
+    a, b, c, d = FOUR
+    for winner, loser in ((a, b), (b, c), (c, d)):
+        assert _pick(client, winner, loser) == 200
+    assert _ranking(client) == [d, c, b, a]
 
 
 def test_swapped_winner_loser_storage_inverts_ranking(
