@@ -229,6 +229,10 @@ def test_picks_survive_a_restart(client: TestClient, compare_archive: Path) -> N
 
     later = TestClient(main.app)
     assert _ranking(later) == [a, b, c, d]
+    next_after_restart = later.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+    assert next_after_restart["comparisons_done"] == 3
+    summary_after_restart = later.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+    assert summary_after_restart["comparable"] is True
 
 
 def test_compare_panel_wires_companion_to_preference_routes() -> None:
