@@ -175,6 +175,29 @@ def test_post_storage_swap_inverts_ranking(
     assert _ranking(client) == [d, c, b, a]
 
 
+def test_ranking_follows_the_picks_fails_when_storage_swaps_winner_loser(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deliberate break: same forward chain as test_ranking_follows_the_picks must not pass."""
+    real_append = main._append_preference_comparison_event
+
+    def swapped_append(event: dict) -> None:
+        real_append(
+            {
+                "ts": event["ts"],
+                "winner": event["loser"],
+                "loser": event["winner"],
+            }
+        )
+
+    monkeypatch.setattr(main, "_append_preference_comparison_event", swapped_append)
+    a, b, c, d = FOUR
+    for winner, loser in ((a, b), (b, c), (c, d)):
+        assert _pick(client, winner, loser) == 200
+    with pytest.raises(AssertionError):
+        assert _ranking(client) == [a, b, c, d]
+
+
 def test_swapped_winner_loser_storage_inverts_ranking(
     client: TestClient, compare_archive: Path
 ) -> None:
