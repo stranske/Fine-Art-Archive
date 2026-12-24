@@ -129,11 +129,14 @@ def test_bad_picks_are_refused(client: TestClient) -> None:
     a = FOUR[0]
     same = client.post("/preference/comparisons", json={"winner": a, "loser": a})
     assert same.status_code == 400
+    assert "differ" in same.json()["detail"].lower()
+    unknown = "zzzz9999-not-a-work"
     missing = client.post(
         "/preference/comparisons",
-        json={"winner": a, "loser": "zzzz9999-not-a-work"},
+        json={"winner": a, "loser": unknown},
     )
     assert missing.status_code == 404
+    assert unknown in missing.json()["detail"]
 
 
 def test_next_pair_endpoint(client: TestClient) -> None:
