@@ -979,6 +979,7 @@
       }
     }
     function closeDetail() {
+      leaveCompareView();
       // Belt-and-suspenders: if the user exited via Back-to-list while
       // still in fullscreen, drop fullscreen too. Also clear any lingering
       // full-res state so we don't return to the list with a multi-MB src
@@ -2259,13 +2260,20 @@
 
     // ----- pairwise compare: forced choice when absolute ratings tie -----
     let compareIds = [];
+    let compareViewActive = false;
+    let compareRenderSeq = 0;
+
+    function leaveCompareView() {
+      compareViewActive = false;
+      compareRenderSeq += 1;
+    }
 
     function compareCandidateIds() {
       if (workQueue.length >= 2) return workQueue.slice();
       if (lastListPayload && lastListPayload.works && lastListPayload.works.length >= 2) {
         return lastListPayload.works.map((w) => w.work_id);
       }
-      return compareIds.slice();
+      return [];
     }
 
     function compareQuery(ids) {
@@ -2276,7 +2284,9 @@
       compareIds = compareCandidateIds();
       const det = showDetailPanel();
       if (!det) return;
+      compareViewActive = true;
       if (compareIds.length < 2) {
+        compareRenderSeq += 1;
         det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
           <h2>Compare</h2>
           <p class="sub">Open a list or queue with at least two works first.</p>`;
@@ -2286,19 +2296,39 @@
     }
 
     async function renderComparePanel(det) {
+      const seq = ++compareRenderSeq;
+      const isStillActive = () =>
+        compareViewActive && seq === compareRenderSeq && det && det.classList.contains("open");
       if (!compareIds.length) compareIds = compareCandidateIds();
+      if (compareIds.length < 2) {
+        if (!isStillActive()) return;
+        det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
+          <h2>Compare</h2>
+          <p class="sub">Open a list or queue with at least two works first.</p>`;
+        return;
+      }
       const qs = compareQuery(compareIds);
-      const [nextR, sumR] = await Promise.all([
-        fetch(`/preference/comparisons/next?${qs}`),
-        fetch(`/preference/comparisons/summary?${qs}`),
-      ]);
-      if (!nextR.ok || !sumR.ok) {
+      let next;
+      let sum;
+      try {
+        const [nextR, sumR] = await Promise.all([
+          fetch(`/preference/comparisons/next?${qs}`),
+          fetch(`/preference/comparisons/summary?${qs}`),
+        ]);
+        if (!nextR.ok || !sumR.ok) {
+          if (!isStillActive()) return;
+          det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
+            <h2>Compare</h2><p class="sub">Could not load comparison state.</p>`;
+          return;
+        }
+        [next, sum] = await Promise.all([nextR.json(), sumR.json()]);
+      } catch (e) {
+        if (!isStillActive()) return;
         det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
           <h2>Compare</h2><p class="sub">Could not load comparison state.</p>`;
         return;
       }
-      const next = await nextR.json();
-      const sum = await sumR.json();
+      if (!isStillActive()) return;
       const warn = sum.comparable
         ? ""
         : `<p class="sub" style="color:#a33"><strong>Note:</strong> These groups cannot be ranked against each other yet — keep comparing works that bridge separate clusters.</p>`;
@@ -2323,6 +2353,7 @@
       const rankRows = (sum.ranking || []).map(
         (row, i) => `<tr><td>${i + 1}</td><td>${acqEsc(row.work_id)}</td><td>${row.strength.toFixed(3)}</td></tr>`
       ).join("");
+      if (!isStillActive()) return;
       det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
         <h2>Compare</h2>
         <p class="sub">Which of these two do you prefer? Picks feed a Bradley-Terry ranking for the current list or queue.</p>
@@ -2342,8 +2373,10 @@
         });
         if (!r.ok) { toast("compare failed: " + r.status); return; }
         toast("saved");
-        const det = showDetailPanel();
-        if (det) await renderComparePanel(det);
+        const det = document.getElementById("detail");
+        if (compareViewActive && det && det.classList.contains("open")) {
+          await renderComparePanel(det);
+        }
       } catch (e) { toast("could not save pick"); }
     }
 
@@ -2369,6 +2402,7 @@
     let acqView = "cards";
 
     async function loadAcquisitions(filter) {
+      leaveCompareView();
       if (filter) acqFilter = filter;
       const r = await fetch(`/acquisitions?reviewed=${acqFilter}&limit=500`);
       // showDetailPanel(), not getElementById: `body:not(.detail-mode) #detail`
@@ -2620,6 +2654,7 @@
     // is why "Ratings summary" and "Variant upgrades" rendered their content and
     // showed nothing at all. Verified by computed style, not by reading CSS.
     function showDetailPanel() {
+      leaveCompareView();
       const det = document.getElementById("detail");
       if (!det) return null;
       document.body.classList.add("detail-mode");
@@ -2629,6 +2664,7 @@
     }
 
     async function loadSummary() {
+      leaveCompareView();
       const r = await fetch("/ratings/summary");
       const d = await r.json();
       const det = showDetailPanel();
@@ -2667,6 +2703,7 @@
 
     // ----- detail view (vanilla fetch — no htmx race) -----
     async function openWork(wid) {
+      leaveCompareView();
       dbg("openWork.start", {wid});
       currentWorkId = wid;
       selectedChips = new Set();
@@ -2691,6 +2728,7 @@
     }
 
     function renderDetail(data) {
+      leaveCompareView();
       const last = data._latest_rating || null;
       // Last values may be on either schema: two-axis (quality+fit) or legacy
       // single-axis (rating). Show whatever was recorded.

@@ -11,6 +11,7 @@ import functools
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -40,6 +41,8 @@ from fine_art_archive.preference.bradley_terry import fit, next_pair, recommende
 
 from . import gates, store
 from .config import DEFAULT_ART_WORKS_ROOT, REPO_ROOT, env_path
+
+logger = logging.getLogger(__name__)
 
 UI_FILE = REPO_ROOT / "src" / "fine_art_archive" / "ui" / "index.html"
 HTMX_VERSION = "1.9.10"
@@ -1571,15 +1574,36 @@ def _load_preference_comparison_pairs() -> list[tuple[str, str]]:
         return []
     pairs: list[tuple[str, str]] = []
     with open(PREFERENCE_COMPARISONS, encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
+        for lineno, raw_line in enumerate(handle, start=1):
+            line = raw_line.strip()
             if not line:
                 continue
             try:
                 row = json.loads(line)
-                pairs.append((row["winner"], row["loser"]))
-            except (json.JSONDecodeError, KeyError, TypeError):
+            except json.JSONDecodeError:
+                logger.warning(
+                    "Skipping invalid preference comparison in %s:%d",
+                    PREFERENCE_COMPARISONS,
+                    lineno,
+                )
                 continue
+            if not isinstance(row, dict):
+                logger.warning(
+                    "Skipping invalid preference comparison in %s:%d",
+                    PREFERENCE_COMPARISONS,
+                    lineno,
+                )
+                continue
+            winner = row.get("winner")
+            loser = row.get("loser")
+            if not (isinstance(winner, str) and isinstance(loser, str) and winner and loser):
+                logger.warning(
+                    "Skipping invalid preference comparison in %s:%d",
+                    PREFERENCE_COMPARISONS,
+                    lineno,
+                )
+                continue
+            pairs.append((winner, loser))
     return pairs
 
 
@@ -1667,7 +1691,18 @@ def preference_comparisons_summary(
         {"work_id": wid, "strength": strength_by_id[wid]}
         for wid in sorted(candidates, key=lambda w: -strength_by_id[w])
     ]
-    return {"ranking": ranking, "comparable": bt.comparable, "notes": bt.notes}
+    compared_ids = {wid for comp in bt.components for wid in comp}
+    unlinked = [wid for wid in candidates if wid not in compared_ids]
+    total_components = len(bt.components) + len(unlinked)
+    comparable = len(candidates) <= 1 or total_components <= 1
+    notes = list(bt.notes)
+    if not comparable and unlinked:
+        notes.append(
+            f"unlinked works have no comparisons yet ({', '.join(unlinked)}) — "
+            f"the candidate set has {total_components} disconnected components "
+            "and cannot be ranked on one scale yet"
+        )
+    return {"ranking": ranking, "comparable": comparable, "notes": notes}
 
 
 # --------------------------------------------------------------------------

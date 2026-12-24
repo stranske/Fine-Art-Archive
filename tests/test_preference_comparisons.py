@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fine_art_archive.api import main, store
+from fine_art_archive.preference.bradley_terry import recommended_comparisons
 
 FOUR = (
     "aaaa0001-compare-work-one",
@@ -125,13 +127,18 @@ def test_stored_pick_appends_winner_and_loser(client: TestClient, compare_archiv
     assert "ts" in row
 
 
-def test_malformed_jsonl_lines_are_ignored_when_loading_pairs(compare_archive: Path) -> None:
-    """Corrupt or incomplete JSONL rows must not break ranking (append-only store)."""
+def test_malformed_jsonl_lines_are_ignored_when_loading_pairs(
+    compare_archive: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Corrupt or incomplete JSONL rows must log a warning without breaking valid rows."""
     a, b, c, d = FOUR
     compare_archive.write_text(
         json.dumps({"ts": "t0", "winner": a, "loser": b}) + "\n"
         "not-json\n"
         '{"winner":"only-one-key"}\n'
+        '["not", "a", "dict"]\n'
+        + json.dumps({"ts": "t-bad", "winner": [], "loser": a})
+        + "\n"
         + json.dumps({"ts": "t1", "winner": b, "loser": c})
         + "\n"
         + json.dumps({"ts": "t2", "winner": c, "loser": d})
@@ -140,9 +147,63 @@ def test_malformed_jsonl_lines_are_ignored_when_loading_pairs(compare_archive: P
     )
     main._sidecars_cache = None
     client = TestClient(main.app)
+    with caplog.at_level(logging.WARNING, logger="fine_art_archive.api.main"):
+        next_resp = client.get("/preference/comparisons/next?" + _qs(FOUR))
+        assert next_resp.status_code == 200
+        assert next_resp.json()["comparisons_done"] == 3
+    warning_messages = [
+        rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING
+    ]
+    for bad_lineno in (2, 3, 4, 5):
+        assert any(
+            f"{compare_archive}:{bad_lineno}" in msg for msg in warning_messages
+        ), f"missing warning for line {bad_lineno}: {warning_messages}"
+
     assert _ranking(client) == [a, b, c, d]
     body = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
     assert body["comparable"] is True
+
+
+def test_unpicked_candidate_and_empty_history_are_not_comparable(client: TestClient) -> None:
+    """Summary must report comparable=False unless every candidate is in one component."""
+    a, b, c, _d = FOUR
+
+    empty_two = client.get("/preference/comparisons/summary?" + _qs((a, b))).json()
+    assert empty_two["comparable"] is False
+    assert any("disconnected" in note for note in empty_two["notes"])
+    assert any(a in note and b in note for note in empty_two["notes"])
+
+    single = client.get("/preference/comparisons/summary?" + _qs((a,))).json()
+    assert single["comparable"] is True
+
+    assert _pick(client, a, b) == 200
+    with_unpicked = client.get("/preference/comparisons/summary?" + _qs((a, b, c))).json()
+    assert with_unpicked["comparable"] is False
+    assert any(c in note for note in with_unpicked["notes"])
+    assert any("disconnected" in note for note in with_unpicked["notes"])
+
+
+def test_get_routes_validate_deduplicate_and_scope_history(client: TestClient) -> None:
+    """GET /next and /summary validate work IDs, deduplicate params, and scope comparisons."""
+    a, b, c, d = FOUR
+    unknown = "zzzz9999-not-a-work"
+
+    for route in ("/preference/comparisons/next", "/preference/comparisons/summary"):
+        resp = client.get(f"{route}?work_id={a}&work_id={unknown}")
+        assert resp.status_code == 404
+        assert unknown in resp.json()["detail"]
+
+    assert _pick(client, a, b) == 200
+    assert _pick(client, c, d) == 200
+
+    next_scoped = client.get("/preference/comparisons/next?" + _qs((a, b, a))).json()
+    assert next_scoped["comparisons_done"] == 1
+    assert next_scoped["recommended"] == recommended_comparisons(2)
+    assert next_scoped["pair"] is None
+
+    summary_scoped = client.get("/preference/comparisons/summary?" + _qs((a, b, a))).json()
+    assert [row["work_id"] for row in summary_scoped["ranking"]] == [a, b]
+    assert summary_scoped["comparable"] is True
 
 
 def test_bad_picks_are_refused(client: TestClient) -> None:
