@@ -1645,6 +1645,8 @@ def record_preference_comparison(body: PreferenceComparisonIn) -> dict:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     ts = datetime.now(UTC).isoformat()
+    # Store picks as submitted; swapping winner/loser here inverts ranking (see
+    # tests/test_preference_comparisons.py::test_ranking_follows_the_picks).
     event = {"ts": ts, "winner": body.winner, "loser": body.loser}
     _append_preference_comparison_event(event)
     return event
