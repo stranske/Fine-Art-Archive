@@ -125,6 +125,26 @@ def test_stored_pick_appends_winner_and_loser(client: TestClient, compare_archiv
     assert "ts" in row
 
 
+def test_malformed_jsonl_lines_are_ignored_when_loading_pairs(compare_archive: Path) -> None:
+    """Corrupt or incomplete JSONL rows must not break ranking (append-only store)."""
+    a, b, c, d = FOUR
+    compare_archive.write_text(
+        json.dumps({"ts": "t0", "winner": a, "loser": b}) + "\n"
+        "not-json\n"
+        '{"winner":"only-one-key"}\n'
+        + json.dumps({"ts": "t1", "winner": b, "loser": c})
+        + "\n"
+        + json.dumps({"ts": "t2", "winner": c, "loser": d})
+        + "\n",
+        encoding="utf-8",
+    )
+    main._sidecars_cache = None
+    client = TestClient(main.app)
+    assert _ranking(client) == [a, b, c, d]
+    body = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+    assert body["comparable"] is True
+
+
 def test_bad_picks_are_refused(client: TestClient) -> None:
     a = FOUR[0]
     same = client.post("/preference/comparisons", json={"winner": a, "loser": a})
