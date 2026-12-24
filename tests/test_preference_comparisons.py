@@ -150,3 +150,19 @@ def test_picks_survive_a_restart(client: TestClient, compare_archive: Path) -> N
 
     later = TestClient(main.app)
     assert _ranking(later) == [a, b, c, d]
+
+
+def test_compare_panel_wires_companion_to_preference_routes() -> None:
+    """C9 companion surface must call the preference API and warn on unlinked groups."""
+    page = (
+        Path(__file__).resolve().parents[1] / "src" / "fine_art_archive" / "ui" / "index.html"
+    ).read_text(encoding="utf-8")
+    assert 'id="compare-link"' in page
+    assert "loadCompare()" in page
+    assert "compareCandidateIds()" in page
+    assert "workQueue.length" in page and "lastListPayload" in page
+    assert "/preference/comparisons/next" in page
+    assert "/preference/comparisons/summary" in page
+    assert 'fetch("/preference/comparisons"' in page
+    assert "sum.comparable" in page
+    assert "cannot be ranked against each other yet" in page
