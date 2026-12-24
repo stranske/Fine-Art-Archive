@@ -142,6 +142,26 @@ def test_next_pair_null_when_every_pair_was_asked(client: TestClient) -> None:
     assert body["comparisons_done"] == len(all_pairs)
 
 
+def test_swapped_winner_loser_storage_inverts_ranking(
+    client: TestClient, compare_archive: Path
+) -> None:
+    """Deliberate-break guard: inverted JSONL picks reverse the ranked order."""
+    a, b, c, d = FOUR
+    rows = []
+    for winner, loser in ((a, b), (b, c), (c, d)):
+        rows.append(
+            json.dumps(
+                {
+                    "ts": "2026-08-09T00:00:00+00:00",
+                    "winner": loser,
+                    "loser": winner,
+                }
+            )
+        )
+    compare_archive.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    assert _ranking(client) == [d, c, b, a]
+
+
 def test_picks_survive_a_restart(client: TestClient, compare_archive: Path) -> None:
     a, b, c, d = FOUR
     for winner, loser in ((a, b), (b, c), (c, d)):
