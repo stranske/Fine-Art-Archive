@@ -384,6 +384,18 @@ def test_preference_comparisons_evidence_exercises_c9_contract_routes() -> None:
     assert re.search(r"""/preference/comparisons""", text)
 
 
+def test_preference_c9_exercised_routes_require_contract_entry() -> None:
+    """Deliberate-break on C9: preference comparison surfaces must stay in PRODUCT_CONTRACT."""
+    contract_routes = load_product_contract_routes(ROOT)
+    for method, path in sorted(C9_EXERCISED_ROUTES):
+        route = (method, path)
+        normalized = (method, normalize_path_template(path))
+        assert normalized in contract_routes, f"{method} {path} missing from PRODUCT_CONTRACT"
+        stripped = contract_routes - {normalized}
+        with pytest.raises(AssertionError, match=re.escape(f"{method} {path}")):
+            _assert_exercised_routes_documented(frozenset({route}), stripped)
+
+
 def test_acquisition_review_evidence_exercises_c7_contract_routes() -> None:
     """C7 cites ``tests/test_acquisition_review.py``; it must call every C7 surface."""
     assert C7_EXERCISED_ROUTES <= EXERCISED_USER_FACING_ROUTES
