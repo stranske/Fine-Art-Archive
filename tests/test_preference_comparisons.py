@@ -118,7 +118,18 @@ def test_bad_picks_are_refused(client: TestClient) -> None:
 def test_next_pair_endpoint(client: TestClient) -> None:
     body = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
     assert body["pair"] is not None
+    assert body["comparisons_done"] == 0
     assert body["recommended"] >= 1
+
+
+def test_next_pair_null_when_every_pair_was_asked(client: TestClient) -> None:
+    a, b, c, d = FOUR
+    all_pairs = ((a, b), (a, c), (a, d), (b, c), (b, d), (c, d))
+    for winner, loser in all_pairs:
+        assert _pick(client, winner, loser) == 200
+    body = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+    assert body["pair"] is None
+    assert body["comparisons_done"] == len(all_pairs)
 
 
 def test_picks_survive_a_restart(client: TestClient, compare_archive: Path) -> None:
