@@ -1,0 +1,131 @@
+"""Pairwise preference API — Bradley-Terry rankings from forced picks."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fine_art_archive.api import main, store
+
+FOUR = (
+    "aaaa0001-compare-work-one",
+    "bbbb0002-compare-work-two",
+    "cccc0003-compare-work-three",
+    "dddd0004-compare-work-four",
+)
+
+
+def _sidecar(work_id: str) -> dict:
+    return {
+        "work_id": work_id,
+        "schema_version": "1.0",
+        "artist": {"name": "Test Artist"},
+        "title": work_id.split("-", 1)[1],
+        "files": {
+            "master": {
+                "filename": "master.jpg",
+                "sha256": "a" * 64,
+                "size_bytes": 1234,
+                "ingested_at": "2026-08-09T00:00:00+00:00",
+            }
+        },
+        "history": [],
+    }
+
+
+def _stage_compare_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    works_dir = tmp_path / "works"
+    works_dir.mkdir(parents=True, exist_ok=True)
+    for wid in FOUR:
+        d = works_dir / wid
+        d.mkdir()
+        (d / "meta.json").write_text(json.dumps(_sidecar(wid)), encoding="utf-8")
+
+    comparisons = tmp_path / "preference_comparisons.jsonl"
+    monkeypatch.setattr(store, "WORKS", works_dir)
+    monkeypatch.setattr(main, "PREFERENCE_COMPARISONS", comparisons)
+    main._sidecars_cache = None
+    return comparisons
+
+
+@pytest.fixture
+def compare_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    path = _stage_compare_tree(tmp_path, monkeypatch)
+    yield path
+    main._sidecars_cache = None
+
+
+@pytest.fixture
+def client(compare_archive: Path) -> TestClient:
+    return TestClient(main.app)
+
+
+def _qs(work_ids: tuple[str, ...] | list[str]) -> str:
+    return "&".join(f"work_id={wid}" for wid in work_ids)
+
+
+def _pick(client: TestClient, winner: str, loser: str) -> int:
+    return client.post(
+        "/preference/comparisons", json={"winner": winner, "loser": loser}
+    ).status_code
+
+
+def _ranking(client: TestClient, work_ids: tuple[str, ...] = FOUR) -> list[str]:
+    body = client.get("/preference/comparisons/summary?" + _qs(work_ids)).json()
+    return [row["work_id"] for row in body["ranking"]]
+
+
+def test_ranking_follows_the_picks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b, c, d = FOUR
+
+    _stage_compare_tree(tmp_path / "forward", monkeypatch)
+    client = TestClient(main.app)
+    for winner, loser in ((a, b), (b, c), (c, d)):
+        assert _pick(client, winner, loser) == 200
+    assert _ranking(client) == [a, b, c, d]
+
+    _stage_compare_tree(tmp_path / "reverse", monkeypatch)
+    client = TestClient(main.app)
+    for winner, loser in ((d, c), (c, b), (b, a)):
+        assert _pick(client, winner, loser) == 200
+    assert _ranking(client) == [d, c, b, a]
+
+
+def test_unlinked_groups_are_not_ranked_together(client: TestClient) -> None:
+    a, b, c, d = FOUR
+    assert _pick(client, a, b) == 200
+    assert _pick(client, c, d) == 200
+    body = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+    assert body["comparable"] is False
+    assert any("disconnected" in note for note in body["notes"])
+
+
+def test_bad_picks_are_refused(client: TestClient) -> None:
+    a = FOUR[0]
+    same = client.post("/preference/comparisons", json={"winner": a, "loser": a})
+    assert same.status_code == 400
+    missing = client.post(
+        "/preference/comparisons",
+        json={"winner": a, "loser": "zzzz9999-not-a-work"},
+    )
+    assert missing.status_code == 404
+
+
+def test_next_pair_endpoint(client: TestClient) -> None:
+    body = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+    assert body["pair"] is not None
+    assert body["recommended"] >= 1
+
+
+def test_picks_survive_a_restart(client: TestClient, compare_archive: Path) -> None:
+    a, b, c, d = FOUR
+    for winner, loser in ((a, b), (b, c), (c, d)):
+        assert _pick(client, winner, loser) == 200
+    assert compare_archive.read_text(encoding="utf-8").count("\n") == 3
+
+    later = TestClient(main.app)
+    assert _ranking(later) == [a, b, c, d]

@@ -605,6 +605,8 @@
          title="Everywhere progress is waiting on a person">Review <span id="review-badge" class="pill" style="display:none"></span> →</a>
       <a id="acquisitions-link" href="#" onclick="loadAcquisitions(); return false;" style="margin-right: 16px;"
          title="Works the growth automation acquired on its own">Newly acquired <span id="acq-badge" class="pill" style="display:none"></span> →</a>
+      <a id="compare-link" href="#" onclick="loadCompare(); return false;" style="margin-right: 16px;"
+         title="Choose between two works at a time when absolute ratings tie">Compare →</a>
       <a id="upgrades-link" href="#" onclick="loadUpgrades(); return false;" style="margin-right: 16px;">Variant upgrades →</a>
       <a id="summary-link" href="#" onclick="loadSummary(); return false;" style="margin-right: 16px;">Ratings summary →</a>
       <a id="eink-link" href="#" onclick="openEink(); return false;" title="Build an e-paper playlist and prepare an SD card">🖼 E-paper card →</a>
@@ -2253,6 +2255,96 @@
         if (d.unreviewed > 0) { b.textContent = d.unreviewed; b.style.display = ""; }
         else { b.style.display = "none"; }
       } catch (e) { /* badge is decoration; never break the page for it */ }
+    }
+
+    // ----- pairwise compare: forced choice when absolute ratings tie -----
+    let compareIds = [];
+
+    function compareCandidateIds() {
+      if (workQueue.length >= 2) return workQueue.slice();
+      if (lastListPayload && lastListPayload.works && lastListPayload.works.length >= 2) {
+        return lastListPayload.works.map((w) => w.work_id);
+      }
+      return compareIds.slice();
+    }
+
+    function compareQuery(ids) {
+      return ids.map((id) => "work_id=" + encodeURIComponent(id)).join("&");
+    }
+
+    async function loadCompare() {
+      compareIds = compareCandidateIds();
+      const det = showDetailPanel();
+      if (!det) return;
+      if (compareIds.length < 2) {
+        det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
+          <h2>Compare</h2>
+          <p class="sub">Open a list or queue with at least two works first.</p>`;
+        return;
+      }
+      await renderComparePanel(det);
+    }
+
+    async function renderComparePanel(det) {
+      if (!compareIds.length) compareIds = compareCandidateIds();
+      const qs = compareQuery(compareIds);
+      const [nextR, sumR] = await Promise.all([
+        fetch(`/preference/comparisons/next?${qs}`),
+        fetch(`/preference/comparisons/summary?${qs}`),
+      ]);
+      if (!nextR.ok || !sumR.ok) {
+        det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
+          <h2>Compare</h2><p class="sub">Could not load comparison state.</p>`;
+        return;
+      }
+      const next = await nextR.json();
+      const sum = await sumR.json();
+      const warn = sum.comparable
+        ? ""
+        : `<p class="sub" style="color:#a33"><strong>Note:</strong> These groups cannot be ranked against each other yet — keep comparing works that bridge separate clusters.</p>`;
+      const progress = `<p class="sub">${next.comparisons_done} comparison${next.comparisons_done === 1 ? "" : "s"} recorded · ${next.recommended} recommended for this set of ${compareIds.length} works</p>`;
+      let pairBlock = "";
+      if (next.pair && next.pair.length === 2) {
+        const [left, right] = next.pair;
+        const card = (wid, pickLabel) => `
+          <div style="flex:1;min-width:140px;text-align:center">
+            <img src="/works/${encodeURIComponent(wid)}/image" alt="" style="max-width:100%;max-height:42vh;object-fit:contain;border:1px solid #ddd;border-radius:6px">
+            <p style="font-size:13px;margin:8px 0">${acqEsc(wid)}</p>
+            <button onclick="comparePick('${acqEsc(wid)}','${acqEsc(wid === left ? right : left)}')"><strong>${pickLabel}</strong></button>
+          </div>`;
+        pairBlock = `<div style="display:flex;gap:24px;flex-wrap:wrap;margin:16px 0;align-items:flex-start">
+          ${card(left, "Prefer this one")}
+          <div style="align-self:center;font-weight:600;color:#888">vs</motion.div>
+          ${card(right, "Prefer this one")}
+        </div>`;
+      } else {
+        pairBlock = `<p class="sub">Every pair in this set has been compared. Adjust the list or add works to continue.</p>`;
+      }
+      const rankRows = (sum.ranking || []).map(
+        (row, i) => `<tr><td>${i + 1}</td><td>${acqEsc(row.work_id)}</td><td>${row.strength.toFixed(3)}</td></tr>`
+      ).join("");
+      det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
+        <h2>Compare</h2>
+        <p class="sub">Which of these two do you prefer? Picks feed a Bradley-Terry ranking for the current list or queue.</p>
+        ${warn}
+        ${progress}
+        ${pairBlock}
+        <h3>Ranking</h3>
+        <table style="font-size:13px;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:4px 8px">#</th><th style="text-align:left;padding:4px 8px">Work</th><th style="text-align:left;padding:4px 8px">Strength</th></tr></thead><tbody>${rankRows}</tbody></table>`;
+    }
+
+    async function comparePick(winner, loser) {
+      try {
+        const r = await fetch("/preference/comparisons", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({winner, loser}),
+        });
+        if (!r.ok) { toast("compare failed: " + r.status); return; }
+        toast("saved");
+        const det = showDetailPanel();
+        if (det) await renderComparePanel(det);
+      } catch (e) { toast("could not save pick"); }
     }
 
     // Acquisition metadata is supplied by sidecars and review events.  This

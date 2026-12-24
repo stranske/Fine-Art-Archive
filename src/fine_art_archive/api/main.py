@@ -28,13 +28,15 @@ import zipfile
 from contextlib import contextmanager, suppress
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal
+from typing import Annotated, Any, BinaryIO, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
+
+from fine_art_archive.preference.bradley_terry import fit, next_pair, recommended_comparisons
 
 from . import gates, store
 from .config import DEFAULT_ART_WORKS_ROOT, REPO_ROOT, env_path
@@ -53,6 +55,9 @@ VARIANT_UPGRADE_DECISIONS = env_path(
 )
 VARIANT_UPGRADE_CSV = env_path(
     "FAA_VARIANT_UPGRADE_CSV", REPO_ROOT / "variant_upgrade_candidates.csv"
+)
+PREFERENCE_COMPARISONS = env_path(
+    "FAA_PREFERENCE_COMPARISONS", REPO_ROOT / "data" / "preference_comparisons.jsonl"
 )
 
 # Canonical archive root where promoted masters live: Art/works/<wid>/master.<ext>
@@ -1550,6 +1555,117 @@ def _append_acquisition_review_event(event: dict) -> None:
     ACQUISITION_REVIEW_EVENTS.parent.mkdir(parents=True, exist_ok=True)
     with open(ACQUISITION_REVIEW_EVENTS, "a", encoding="utf-8") as f:
         f.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+
+# --------------------------------------------------------------------------
+# Pairwise preference — forced choice among tied absolute ratings (N-C7).
+#
+# Absolute fit scores tie at the corpus median; head-to-head picks link works
+# into a comparison graph and Bradley-Terry turns that into strengths. The
+# append-only JSONL is the sole store — nothing writes to sidecars or ratings.
+# --------------------------------------------------------------------------
+
+
+def _load_preference_comparison_pairs() -> list[tuple[str, str]]:
+    if not PREFERENCE_COMPARISONS.is_file():
+        return []
+    pairs: list[tuple[str, str]] = []
+    with open(PREFERENCE_COMPARISONS, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+                pairs.append((row["winner"], row["loser"]))
+            except (json.JSONDecodeError, KeyError, TypeError):
+                continue
+    return pairs
+
+
+def _append_preference_comparison_event(event: dict) -> None:
+    PREFERENCE_COMPARISONS.parent.mkdir(parents=True, exist_ok=True)
+    with open(PREFERENCE_COMPARISONS, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+
+
+def _preference_candidate_ids(work_ids: list[str]) -> list[str]:
+    if not work_ids:
+        raise HTTPException(400, "at least one work_id is required")
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for wid in work_ids:
+        if wid in seen:
+            continue
+        seen.add(wid)
+        try:
+            if store.get_work(wid) is None:
+                raise HTTPException(404, f"no sidecar for {wid}")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        candidates.append(wid)
+    return candidates
+
+
+def _scoped_preference_pairs(
+    candidates: set[str], pairs: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    return [(w, loser) for w, loser in pairs if w in candidates and loser in candidates]
+
+
+class PreferenceComparisonIn(BaseModel):
+    winner: str
+    loser: str
+
+
+@app.get("/preference/comparisons/next")
+def preference_comparisons_next(
+    work_id: Annotated[list[str], Query(min_length=1)],
+) -> dict:
+    candidates = _preference_candidate_ids(work_id)
+    candidate_set = set(candidates)
+    scoped = _scoped_preference_pairs(candidate_set, _load_preference_comparison_pairs())
+    bt = fit(scoped)
+    pair = next_pair(candidates, scoped, bt.strengths)
+    return {
+        "pair": list(pair) if pair else None,
+        "comparisons_done": len(scoped),
+        "recommended": recommended_comparisons(len(candidates)),
+    }
+
+
+@app.post("/preference/comparisons")
+def record_preference_comparison(body: PreferenceComparisonIn) -> dict:
+    if body.winner == body.loser:
+        raise HTTPException(400, "winner and loser must differ")
+    for wid in (body.winner, body.loser):
+        try:
+            if store.get_work(wid) is None:
+                raise HTTPException(404, f"no sidecar for {wid}")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    ts = datetime.now(UTC).isoformat()
+    event = {"ts": ts, "winner": body.winner, "loser": body.loser}
+    _append_preference_comparison_event(event)
+    return event
+
+
+@app.get("/preference/comparisons/summary")
+def preference_comparisons_summary(
+    work_id: Annotated[list[str], Query(min_length=1)],
+) -> dict:
+    candidates = _preference_candidate_ids(work_id)
+    candidate_set = set(candidates)
+    scoped = _scoped_preference_pairs(candidate_set, _load_preference_comparison_pairs())
+    bt = fit(scoped)
+    strength_by_id = dict(bt.strengths)
+    for wid in candidates:
+        strength_by_id.setdefault(wid, 1.0)
+    ranking = [
+        {"work_id": wid, "strength": strength_by_id[wid]}
+        for wid in sorted(candidates, key=lambda w: -strength_by_id[w])
+    ]
+    return {"ranking": ranking, "comparable": bt.comparable, "notes": bt.notes}
 
 
 # --------------------------------------------------------------------------
