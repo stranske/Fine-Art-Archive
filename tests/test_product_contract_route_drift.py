@@ -39,6 +39,7 @@ _CONTRACT_PROBE_TESTS: dict[str, tuple[str, ...]] = {
         "tests/test_review_gates.py",
         "tests/test_variant_candidate_path_confinement.py",
     ),
+    "C9": ("tests/test_preference_comparisons.py",),
 }
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,15 @@ C7_EXERCISED_ROUTES: frozenset[tuple[str, str]] = frozenset(
     }
 )
 ACQUISITION_REVIEW_EVIDENCE = ROOT / "tests" / "test_acquisition_review.py"
+
+C9_EXERCISED_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/preference/comparisons/next"),
+        ("POST", "/preference/comparisons"),
+        ("GET", "/preference/comparisons/summary"),
+    }
+)
+PREFERENCE_COMPARISONS_EVIDENCE = ROOT / "tests" / "test_preference_comparisons.py"
 
 C6_EXERCISED_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -81,6 +91,7 @@ REGISTERED_ROUTE_INVENTORY: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/acquisitions"),
         ("GET", "/artists"),
         ("POST", "/debug/log"),
+        ("POST", "/preference/comparisons"),
         ("GET", "/docs"),
         ("GET", "/docs/oauth2-redirect"),
         ("GET", "/dossiers"),
@@ -102,6 +113,8 @@ REGISTERED_ROUTE_INVENTORY: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/rating_taxonomy"),
         ("GET", "/ratings/recent"),
         ("GET", "/ratings/summary"),
+        ("GET", "/preference/comparisons/next"),
+        ("GET", "/preference/comparisons/summary"),
         ("GET", "/redoc"),
         ("GET", "/review"),
         ("GET", "/review/artists"),
@@ -154,6 +167,10 @@ EXERCISED_USER_FACING_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # C7: acquisition review surfaces
         ("GET", "/acquisitions"),
         ("POST", "/works/{work_id}/acquisition_review"),
+        # C9: pairwise preference comparisons
+        ("GET", "/preference/comparisons/next"),
+        ("POST", "/preference/comparisons"),
+        ("GET", "/preference/comparisons/summary"),
         # C8: review gates
         ("GET", "/review"),
         ("GET", "/review/{gate_name}"),
@@ -357,6 +374,26 @@ def test_parse_contract_routes_reads_backtick_method_paths() -> None:
     routes = parse_contract_routes(snippet)
     assert ("POST", "/works/{}/rate") in routes
     assert ("GET", "/ratings/recent") in routes
+
+
+def test_preference_comparisons_evidence_exercises_c9_contract_routes() -> None:
+    assert C9_EXERCISED_ROUTES <= EXERCISED_USER_FACING_ROUTES
+    text = PREFERENCE_COMPARISONS_EVIDENCE.read_text(encoding="utf-8")
+    assert re.search(r"""/preference/comparisons/next""", text)
+    assert re.search(r"""/preference/comparisons/summary""", text)
+    assert re.search(r"""/preference/comparisons""", text)
+
+
+def test_preference_c9_exercised_routes_require_contract_entry() -> None:
+    """Deliberate-break on C9: preference comparison surfaces must stay in PRODUCT_CONTRACT."""
+    contract_routes = load_product_contract_routes(ROOT)
+    for method, path in sorted(C9_EXERCISED_ROUTES):
+        route = (method, path)
+        normalized = (method, normalize_path_template(path))
+        assert normalized in contract_routes, f"{method} {path} missing from PRODUCT_CONTRACT"
+        stripped = contract_routes - {normalized}
+        with pytest.raises(AssertionError, match=re.escape(f"{method} {path}")):
+            _assert_exercised_routes_documented(frozenset({route}), stripped)
 
 
 def test_acquisition_review_evidence_exercises_c7_contract_routes() -> None:
