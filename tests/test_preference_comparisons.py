@@ -104,6 +104,16 @@ def test_unlinked_groups_are_not_ranked_together(client: TestClient) -> None:
     assert any("disconnected" in note for note in body["notes"])
 
 
+def test_stored_pick_appends_winner_and_loser(client: TestClient, compare_archive: Path) -> None:
+    a, b = FOUR[0], FOUR[1]
+    assert _pick(client, a, b) == 200
+    line = compare_archive.read_text(encoding="utf-8").strip().splitlines()[-1]
+    row = json.loads(line)
+    assert row["winner"] == a
+    assert row["loser"] == b
+    assert "ts" in row
+
+
 def test_bad_picks_are_refused(client: TestClient) -> None:
     a = FOUR[0]
     same = client.post("/preference/comparisons", json={"winner": a, "loser": a})
