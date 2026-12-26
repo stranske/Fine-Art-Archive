@@ -276,20 +276,37 @@ def _assert_routes_classified(
     )
 
 
+_OPENAPI_HTTP_METHODS = frozenset(
+    {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+)
+
+
+def _openapi_registered_method_count(schema: dict[str, Any]) -> int:
+    return sum(
+        1
+        for path_item in schema["paths"].values()
+        for method in path_item
+        if method in _OPENAPI_HTTP_METHODS
+    )
+
+
 def _openapi_operation_ids(schema: dict[str, Any]) -> list[str]:
-    http_methods = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "trace"})
     return [
         op["operationId"]
         for path_item in schema["paths"].values()
         for method, op in path_item.items()
-        if method in http_methods
+        if method in _OPENAPI_HTTP_METHODS
     ]
 
 
 def test_openapi_operation_ids_are_unique() -> None:
     schema = app.openapi()
+    method_count = _openapi_registered_method_count(schema)
     ids = _openapi_operation_ids(schema)
-    assert len(set(ids)) == len(ids), "duplicate operationId values in openapi.json"
+    assert len(set(ids)) == method_count, (
+        "operationId set size must equal registered OpenAPI methods "
+        f"(methods={method_count}, ids={len(ids)}, unique={len(set(ids))})"
+    )
 
 
 def test_focused_product_contract_pytest_modules_exist() -> None:
