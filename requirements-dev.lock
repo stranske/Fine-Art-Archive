@@ -69,7 +69,7 @@ idna==3.17
     #   anyio
     #   httpx
     #   requests
-iiif-prezi3==3.1.1
+iiif-prezi3==3.2.0
     # via fine-art-archive (pyproject.toml)
 imagehash==4.3.2
     # via fine-art-archive (pyproject.toml)
@@ -219,7 +219,7 @@ setuptools==83.0.0
     # via torch
 shellingham==1.5.4
     # via typer
-starlette==1.10.0
+starlette==1.11.2
     # via
     #   fine-art-archive (pyproject.toml)
     #   fastapi
@@ -241,11 +241,14 @@ typer==0.27.1
     # via transformers
 typing-extensions==4.15.0
     # via
+    #   anyio
     #   fastapi
     #   huggingface-hub
     #   mypy
     #   pydantic
     #   pydantic-core
+    #   referencing
+    #   starlette
     #   torch
     #   typing-inspection
 typing-inspection==0.4.2
