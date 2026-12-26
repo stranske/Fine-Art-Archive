@@ -18,6 +18,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 NEXT_PHASE_PLAN = ROOT / "docs" / "NEXT_PHASE_PLAN.md"
+COMPANION_APP_DESIGN = ROOT / "docs" / "companion_app_design.md"
+
+# Phase D bullets in NEXT_PHASE_PLAN.md: Focus mode, two-axis rating, queues, depth-ladder.
+_PHASE_D_DESIGN_HEADINGS: tuple[str, ...] = (
+    "## Focus mode",
+    "## Two-axis rating",
+    "## Queues",
+    "## Depth ladder",
+)
 
 # Backtick-wrapped markdown paths (e.g. `docs/foo.md` or `companion_app_design.md`).
 _BACKTICK_MD = re.compile(r"`([^`]+\.md)`")
@@ -66,8 +75,15 @@ def test_next_phase_plan_doc_references_exist() -> None:
     missing: list[str] = []
     for ref in _markdown_citations(text):
         path = _resolve_cited_markdown(ref)
-        if not path.is_file():
+        if not path.is_file() or not path.resolve().is_relative_to(ROOT.resolve()):
             missing.append(ref)
     assert not missing, "docs/NEXT_PHASE_PLAN.md cites missing markdown files: " + ", ".join(
         f"`{m}`" for m in missing
     )
+
+
+def test_companion_app_design_covers_phase_d_sections() -> None:
+    """NEXT_PHASE_PLAN Phase D cites a design doc with Focus, rating, queues, depth-ladder."""
+    text = COMPANION_APP_DESIGN.read_text(encoding="utf-8")
+    missing = [h for h in _PHASE_D_DESIGN_HEADINGS if h not in text]
+    assert not missing, "docs/companion_app_design.md missing sections: " + ", ".join(missing)
