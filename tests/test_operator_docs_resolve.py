@@ -102,6 +102,16 @@ def test_missing_markdown_citations_flags_deliberate_break_reference() -> None:
     assert _missing_markdown_citations(text) == ["docs/_deliberate_missing.md"]
 
 
+def test_next_phase_plan_doc_references_exist_fails_when_plan_injects_missing_path() -> None:
+    """Same assertion path as ``test_next_phase_plan_doc_references_exist`` after deliberate-break."""
+    text = (
+        NEXT_PHASE_PLAN.read_text(encoding="utf-8")
+        + "\n- Deliberate-break check: see `docs/_deliberate_missing.md`.\n"
+    )
+    missing = _missing_markdown_citations(text)
+    assert missing == ["docs/_deliberate_missing.md"]
+
+
 def test_companion_app_design_covers_phase_d_sections() -> None:
     """NEXT_PHASE_PLAN Phase D cites a design doc with Focus, rating, queues, depth-ladder."""
     text = COMPANION_APP_DESIGN.read_text(encoding="utf-8")
