@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -273,6 +274,22 @@ def _assert_routes_classified(
     assert not stale, "classified routes not registered: " + ", ".join(
         f"{method} {path}" for method, path in sorted(stale)
     )
+
+
+def _openapi_operation_ids(schema: dict[str, Any]) -> list[str]:
+    http_methods = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "trace"})
+    return [
+        op["operationId"]
+        for path_item in schema["paths"].values()
+        for method, op in path_item.items()
+        if method in http_methods
+    ]
+
+
+def test_openapi_operation_ids_are_unique() -> None:
+    schema = app.openapi()
+    ids = _openapi_operation_ids(schema)
+    assert len(set(ids)) == len(ids), "duplicate operationId values in openapi.json"
 
 
 def test_focused_product_contract_pytest_modules_exist() -> None:

@@ -3302,7 +3302,14 @@ def work_ratings(work_id: str) -> dict:
     return {"work_id": work_id, "ratings": store.list_ratings_for(work_id)}
 
 
-@app.api_route("/works/{work_path:path}", methods=["GET", "POST"])
+@app.get(
+    "/works/{work_path:path}",
+    operation_id="reject_invalid_nested_work_path_works__work_path__get",
+)
+@app.post(
+    "/works/{work_path:path}",
+    operation_id="reject_invalid_nested_work_path_works__work_path__post",
+)
 def reject_invalid_nested_work_path(work_path: str) -> None:
     work_id = work_path.split("/", 1)[0]
     try:
