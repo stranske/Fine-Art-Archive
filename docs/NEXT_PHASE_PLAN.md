@@ -6,7 +6,7 @@
 - **Archive data** (Cowork workspace, `Dropbox/Pictures/Claude Project`): 3,301 canonical works;
   artist-Q-ID coverage 87%; **0% schema-invalid**; the **D017 dedup cascade** is built + validated
   (DINOv2 separates same-work ≥0.85 from different <0.7; 29-work verdict produced).
-- **Decisions of record:** `DECISIONS.md` through D017.
+- **Decisions of record:** See `CODE_TAB_HANDOFF.md` for D017 dedup cascade details.
 
 ## Division of labor (important)
 - **Cowork (this Mac session)** owns the **operational / data layer**: the archive bytes, the
@@ -44,7 +44,7 @@ Sequence: #2 → green CI → promote #3/#4/#5 to `agents:auto-pilot`.
 
 ## Phase D — Companion App + display
 - Build out the Companion App (Focus mode, two-axis rating, queues, depth-ladder) per
-  `companion_app_design.md`.
+  `PRODUCT_CONTRACT.md`.
 - Render pipeline (dither/gamut/Spectra6) for E-Ink; device integration deferred (SD-card fallback ok).
 
 ## Immediate next actions (Code tab)
