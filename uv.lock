@@ -506,7 +506,7 @@ requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = "==26.12.0" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27" },
-    { name = "iiif-prezi3", marker = "extra == 'dev'", specifier = "==3.1.1" },
+    { name = "iiif-prezi3", marker = "extra == 'dev'", specifier = "==3.2.0" },
     { name = "imagehash", specifier = ">=4.3" },
     { name = "jsonschema", specifier = ">=4.17.3,<4.23.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.5.0" },
@@ -517,7 +517,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.8" },
-    { name = "starlette", marker = "extra == 'dev'", specifier = "==1.10.0" },
+    { name = "starlette", marker = "extra == 'dev'", specifier = "==1.11.2" },
     { name = "torch", marker = "extra == 'tagger'", specifier = ">=2.5" },
     { name = "transformers", marker = "extra == 'tagger'", specifier = ">=4.45" },
     { name = "uvicorn", marker = "extra == 'app'", specifier = ">=0.30" },
@@ -625,16 +625,16 @@ wheels = [
 
 [[package]]
 name = "iiif-prezi3"
-version = "3.1.1"
+version = "3.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pillow" },
     { name = "pydantic" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ab/4b/996597489b89551859ee06f02b9b480023b7c4cce9acbb80842e80721645/iiif_prezi3-3.1.1.tar.gz", hash = "sha256:571edb3c66b2e86e2f4dd42d7fd5c21a3bd163cd6aa522997872964c5ce7fff1", size = 38391, upload-time = "2026-05-14T21:14:02.612Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/22/48692f18487c9b826071432b654695978f3d643bc86070222575970016ce/iiif_prezi3-3.2.0.tar.gz", hash = "sha256:ef58f1659396d0c168e754f7b3f0026ddfdeeb3253501d9007cf7fe5fc575f42", size = 40484, upload-time = "2026-12-16T14:49:23.064Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/fa/db651110897f52d256e6097b8f19bb8638de6cefa8d806825853703e98a6/iiif_prezi3-3.1.1-py3-none-any.whl", hash = "sha256:ed95d7b610f4374f7b2f851b1ca750f65331d61e9f33e76b7beff1ea50b571fa", size = 33353, upload-time = "2026-05-14T21:14:01.471Z" },
+    { url = "https://files.pythonhosted.org/packages/61/cd/7384c11c17c64dc5391747ef6136181651bf9792f75fd303106f61c325f0/iiif_prezi3-3.2.0-py3-none-any.whl", hash = "sha256:d5ac2330ed1c241b51b8d57f111f826bbcdf4072a3662da574728813ef8658bf", size = 33799, upload-time = "2026-12-16T14:49:22.148Z" },
 ]
 
 [[package]]
@@ -1762,14 +1762,14 @@ wheels = [
 
 [[package]]
 name = "starlette"
-version = "1.10.0"
+version = "1.11.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/87/250059077b15ef8892c054aa12a5cf4c7dc9e546c5d91bc07ccfb04c6e56/starlette-1.11.2.tar.gz", hash = "sha256:1b1fea89bb142be4c71d5f5570ad4f113a418c5909c5bb351a69a041a4cd89dc", size = 2752172, upload-time = "2026-12-19T14:19:32.972Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/c5/fe416a5a1e7666ad242bfe3fc875a3e0bc41636d0dbe55392ea6cabdda36/starlette-1.11.2-py3-none-any.whl", hash = "sha256:90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1", size = 81601, upload-time = "2026-12-19T14:19:31.431Z" },
 ]
 
 [[package]]
