@@ -20,8 +20,10 @@ Focus mode is an immersive work-detail layout that hides list chrome and maximiz
 
 - **Shift+F** toggles focus (documented in the work-detail help strip).
 - Prefer the browser **Fullscreen API** on `document.documentElement` so OS chrome retreats.
-- If fullscreen is denied or unsupported, fall back to CSS-only `body.fullscreen` (same layout,
-  toast explains the fallback).
+- If the API call **rejects** (permission denied), fall back to CSS-only `body.fullscreen` with the
+  same immersive layout; a toast names the API error.
+- If `requestFullscreen` is **unsupported** (missing), Shift+F does not enter focus mode and no CSS
+  fallback runs.
 - **Esc** exits browser fullscreen; queue navigation and rating remain available in focus.
 
 **Layout behavior in focus**
@@ -31,9 +33,12 @@ Focus mode is an immersive work-detail layout that hides list chrome and maximiz
 - **Viewport tiers** (`tier-small`, `tier-medium`, `tier-large`) set panel widths/heights from
   `detectTier()` so laptops through 4K keep the rating panel readable.
 - **Layout cycle (L key):** `right` (rating column beside image), `bottom` (rating strip under
-  image), `image-only` (minimal HUD showing `Q·F`).
-- On fullscreen entry: auto-load **full-res** preview (`max=8192`) instead of the default 1600px
-  thumbnail; **R** toggles full-res vs standard in any mode.
+  image), `overlay` (rating panel floats over the image), `image-only` (minimal HUD showing `Q·F`).
+  The **L** shortcut applies only while `document.fullscreenElement` is set; the toolbar **Layout**
+  button works in CSS fallback focus mode too.
+- On **browser fullscreen** entry (`fullscreenchange` with an active element): auto-load **full-res**
+  preview (`max=8192`) instead of the default 1600px thumbnail. **R** toggles full-res vs standard
+  only while `document.fullscreenElement` is set (not in normal detail view or CSS-only fallback).
 - Collapsible rating sections default **open** or **closed** by tier and layout so chip groups fit
   without scrolling on small viewports.
 
@@ -44,8 +49,9 @@ Focus mode is an immersive work-detail layout that hides list chrome and maximiz
 
 ## Two-axis rating
 
-Ratings use scheme **`two-axis-10`**: independent **quality** (file / reproduction merit) and
-**fit** (personal taste / collection fit), each on a 1–10 scale in the keyboard shortcuts
+Ratings use scheme **`two-axis-10`**: independent **quality** (how good a piece of art is —
+somewhat objective) and **fit** (how much you want to see it in rotation right now), each on a
+1–10 scale in the keyboard shortcuts
 (`q1`–`q9`/`q0`, `f1`–`f9`/`f0`; `0` = max). The UI also exposes tap targets for axis values.
 
 **Submit model**
@@ -94,7 +100,8 @@ Queues are ordered `work_id` lists the detail view walks with **← / →** and 
 **Resolution rungs (companion image pane)**
 
 1. **Standard preview** — GET `/works/{id}/image?max=1600` (default in non-focus).
-2. **Full resolution** — same route with `max=8192` when **R** or focus entry requests it.
+2. **Full resolution** — same route with `max=8192` when browser fullscreen loads it on entry or
+   when **R** is pressed while `document.fullscreenElement` is set.
 3. **Modality stack** — when sidecars expose conservation modalities, buttons fetch
    `/works/{id}/modality/{IRR|XR|RS|UV}/image` (visible master when none selected).
 
