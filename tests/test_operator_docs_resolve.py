@@ -88,6 +88,14 @@ def test_next_phase_plan_doc_references_exist() -> None:
     )
 
 
+def test_next_phase_plan_cites_companion_app_design_under_docs() -> None:
+    """Phase D bullet must keep pointing at the in-repo companion design spec (#963)."""
+    text = NEXT_PHASE_PLAN.read_text(encoding="utf-8")
+    cites = _markdown_citations(text)
+    assert "docs/companion_app_design.md" in cites
+    assert _resolve_cited_markdown("docs/companion_app_design.md") == COMPANION_APP_DESIGN
+
+
 def test_missing_markdown_citations_flags_deliberate_break_reference() -> None:
     """Acceptance (#963): fake ``docs/_deliberate_missing.md`` citation is reported missing."""
     text = "Phase D: see `docs/_deliberate_missing.md`.\n"
