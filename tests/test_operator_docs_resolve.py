@@ -50,6 +50,16 @@ def _resolve_cited_markdown(ref: str) -> Path:
     return direct
 
 
+def _missing_markdown_citations(markdown: str) -> list[str]:
+    """Backtick ``*.md`` paths in *markdown* that do not resolve to a file under ROOT."""
+    missing: list[str] = []
+    for ref in _markdown_citations(markdown):
+        path = _resolve_cited_markdown(ref)
+        if not path.is_file() or not path.resolve().is_relative_to(ROOT.resolve()):
+            missing.append(ref)
+    return missing
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -72,14 +82,16 @@ def test_resolve_cited_markdown_prefers_repo_root_then_docs() -> None:
 def test_next_phase_plan_doc_references_exist() -> None:
     """Every backtick ``*.md`` path in NEXT_PHASE_PLAN.md exists under the repo root."""
     text = NEXT_PHASE_PLAN.read_text(encoding="utf-8")
-    missing: list[str] = []
-    for ref in _markdown_citations(text):
-        path = _resolve_cited_markdown(ref)
-        if not path.is_file() or not path.resolve().is_relative_to(ROOT.resolve()):
-            missing.append(ref)
+    missing = _missing_markdown_citations(text)
     assert not missing, "docs/NEXT_PHASE_PLAN.md cites missing markdown files: " + ", ".join(
         f"`{m}`" for m in missing
     )
+
+
+def test_missing_markdown_citations_flags_deliberate_break_reference() -> None:
+    """Acceptance (#963): fake ``docs/_deliberate_missing.md`` citation is reported missing."""
+    text = "Phase D: see `docs/_deliberate_missing.md`.\n"
+    assert _missing_markdown_citations(text) == ["docs/_deliberate_missing.md"]
 
 
 def test_companion_app_design_covers_phase_d_sections() -> None:
