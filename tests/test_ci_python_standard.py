@@ -90,7 +90,7 @@ def test_workflow_python_pins_follow_standard() -> None:
     assert not offenders, f"Python 3.12 runtime pins remain: {offenders}"
     for filename, job in (("ci.yml", "python"), ("pr-00-gate.yml", "python-ci")):
         config = workflows[filename]["jobs"][job]
-        assert json.loads(config["with"]["python-versions"]) == ["3.13", "3.14"]
+        assert json.loads(config["with"]["python-versions"]) == ["3.13", "3.14", "3.15"]
         assert not config.get("continue-on-error", False)
 
 
@@ -147,7 +147,7 @@ def test_json_matrix_deliberate_break_and_restore(
     original = path.read_bytes()
     try:
         # Change only the runtime value, preserving the rest of the caller byte for byte.
-        standard = b'python-versions: \'["3.13", "3.14"]\''
+        standard = b'python-versions: \'["3.13", "3.14", "3.15"]\''
         assert original.count(standard) == 1
         path.write_bytes(original.replace(standard, b'python-versions: \'["3.12", "3.14"]\''))
         failure = pytester.runpytest_subprocess(*args, timeout=30)
