@@ -6,6 +6,22 @@ resolution-markers = [
     "python_full_version < '3.15'",
 ]
 
+[options]
+exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer-span = "P3D"
+
+[options.exclude-newer-package]
+black = false
+coverage = false
+docformatter = false
+hypothesis = false
+isort = false
+mypy = false
+pytest = false
+pytest-cov = false
+pytest-xdist = false
+ruff = false
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.5"

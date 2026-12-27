@@ -241,14 +241,11 @@ typer==0.27.1
     # via transformers
 typing-extensions==4.15.0
     # via
-    #   anyio
     #   fastapi
     #   huggingface-hub
     #   mypy
     #   pydantic
     #   pydantic-core
-    #   referencing
-    #   starlette
     #   torch
     #   typing-inspection
 typing-inspection==0.4.2
