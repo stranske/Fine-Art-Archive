@@ -569,8 +569,8 @@ def _compute_visual_descriptor(source: BinaryIO) -> tuple[float, ...]:
     from PIL import Image
 
     with Image.open(source) as image:
-        image = image.convert("RGB").resize((16, 16), Image.Resampling.BILINEAR)
-        return tuple(channel / 255.0 for pixel in image.getdata() for channel in pixel)
+        thumbnail = image.convert("RGB").resize((16, 16), Image.Resampling.BILINEAR)
+        return tuple(channel / 255.0 for channel in thumbnail.tobytes())
 
 
 def _local_visual_embedding(work_id: str) -> list[float]:
