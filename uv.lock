@@ -527,7 +527,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.17.3,<4.23.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.5.0" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "pillow", specifier = ">=10.0" },
+    { name = "pillow", specifier = ">=10.0,<13" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "==9.2.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },

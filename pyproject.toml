@@ -25,7 +25,9 @@ dependencies = [
     "imagehash>=4.3",
     "jsonschema>=4.17.3,<4.23.0",
     "numpy>=1.26",
-    "pillow>=10.0",
+    # Pillow 13 resizes differently, so new fingerprints would not match the stored ones.
+    # tests/test_perceptual_hash_stability.py explains when this limit can go.
+    "pillow>=10.0,<13",
     "pydantic>=2.0",
     "pyyaml>=6.0",
 ]
