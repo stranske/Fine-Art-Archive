@@ -31,7 +31,9 @@ click==8.4.2
     #   huggingface-hub
     #   uvicorn
 coverage==7.18.0
-    # via pytest-cov
+    # via
+    #   -c (workspace)
+    #   pytest-cov
 cuda-bindings==13.5.0
     # via torch
 cuda-pathfinder==1.9.1
