@@ -22,6 +22,9 @@ pytest-cov = false
 pytest-xdist = false
 ruff = false
 
+[manifest]
+constraints = [{ name = "coverage", specifier = "==7.18.0" }]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.7"
