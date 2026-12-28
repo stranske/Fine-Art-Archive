@@ -37,8 +37,12 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   pytest
     #   tqdm
     #   typer
-coverage==7.18.1
+coverage==7.18.0
     # via pytest-cov
+cuda-bindings==13.5.1 ; python_full_version < '3.15' and sys_platform == 'linux'
+    # via torch
+cuda-pathfinder==1.10.2 ; python_full_version < '3.15' and sys_platform == 'linux'
+    # via cuda-bindings
 cuda-toolkit==13.2.2 ; sys_platform == 'linux'
     # via torch
 fastapi==0.168.5
@@ -264,6 +268,7 @@ typer==0.29.5
     # via transformers
 typing-extensions==4.16.0
     # via
+    #   anyio
     #   fastapi
     #   huggingface-hub
     #   mypy
