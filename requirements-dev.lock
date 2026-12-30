@@ -30,7 +30,7 @@ click==8.4.2
     #   black
     #   huggingface-hub
     #   uvicorn
-coverage==7.18.0
+coverage==7.18.1
     # via
     #   -c (workspace)
     #   pytest-cov
