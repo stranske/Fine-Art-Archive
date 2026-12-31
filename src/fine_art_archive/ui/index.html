@@ -746,16 +746,42 @@
       });
       if (!r.ok) { toast("rating failed: " + r.status); return; }
       const data = await r.json();
-      const qStr = currentQuality != null ? `Q${currentQuality}` : "—";
-      const fStr = currentFit != null ? `F${currentFit}` : "—";
-      toast(`saved ${qStr}·${fStr} (${data.total_ratings_for_work}× total${selectedChips.size ? ", "+selectedChips.size+" chips" : ""})`);
-      // Refresh just the badge in the list row (don't tear down the table).
-      const row = document.querySelector(`tr[data-wid="${targetWorkId}"]`);
-      if (row) {
-        const cell = row.querySelector(".rating-cell");
-        if (cell) {
-          const n = data.total_ratings_for_work;
-          cell.innerHTML = `<span class="rating-badge two-axis" title="Quality × Fit">${qStr}·${fStr}</span>${n>1?`<span class="sub" style="margin-left:6px">×${n}</span>`:""}`;
+      const ev = data.event || {};
+      const qAck = ev.quality ?? null;
+      const fAck = ev.fit ?? null;
+      const n = data.total_ratings_for_work;
+      const qStr = qAck != null ? `Q${qAck}` : "—";
+      const fStr = fAck != null ? `F${fAck}` : "—";
+      toast(`saved ${qStr}·${fStr} (${n}× total${selectedChips.size ? ", "+selectedChips.size+" chips" : ""})`);
+      if (lastListPayload && Array.isArray(lastListPayload.works)) {
+        const cached = lastListPayload.works.find((w) => w.work_id === targetWorkId);
+        if (cached) {
+          cached._last_quality = qAck;
+          cached._last_fit = fAck;
+          cached._n_ratings = n;
+          if (ev.rating != null) cached._last_rating = ev.rating;
+          else if (qAck != null || fAck != null) cached._last_rating = null;
+          const badgeHtml = ratingCell(cached);
+          const row = document.querySelector(`tr[data-wid="${targetWorkId}"]`);
+          if (row) {
+            const cell = row.querySelector(".rating-cell");
+            if (cell) cell.innerHTML = badgeHtml;
+          }
+          const card = document.querySelector(`figure.card[data-wid="${targetWorkId}"]`);
+          if (card) {
+            const thumb = card.querySelector(".card-thumb");
+            let slot = card.querySelector(".card-rating");
+            if (badgeHtml) {
+              if (!slot && thumb) {
+                slot = document.createElement("span");
+                slot.className = "card-rating";
+                thumb.appendChild(slot);
+              }
+              if (slot) slot.innerHTML = badgeHtml;
+            } else if (slot) {
+              slot.remove();
+            }
+          }
         }
       }
       // If "Save & Next" was used, advance to the next work in the queue

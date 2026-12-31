@@ -66,8 +66,10 @@ somewhat objective) and **fit** (how much you want to see it in rotation right n
 
 **Feedback**
 
-- List rows show a **Q·F** badge after save; per-work history via GET `/works/{id}/ratings`;
-  aggregate feeds via GET `/ratings/recent` and GET `/ratings/summary`.
+- List rows show a **Q·F** badge after save; the badge and rating count stay on the cached
+  queue row across list ↔ gallery toggles (and gallery saves) until the queue is fetched again.
+  Per-work history via GET `/works/{id}/ratings`; aggregate feeds via GET `/ratings/recent` and
+  GET `/ratings/summary`.
 - **Rendered-work binding:** only the latest requested work can render or be rated. Stale or
   out-of-order `GET /works/{id}` responses — and any response arriving after **Back**
   (`closeDetail`) — are discarded so they cannot overwrite the active work or reopen a dismissed
