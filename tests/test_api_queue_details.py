@@ -450,9 +450,143 @@ def test_flagging_data_concern_leaves_preference_features_and_scores_unchanged(
     ]
 
 
-def test_ui_review_link_and_picker_open_same_queue_with_reasons(tmp_path: Path) -> None:
+def test_data_concerns_http_save_partial_and_full_clearing(
+    queue_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deselecting concerns via POST /works/{id}/rate clears them cleanly, even within one second."""
+    client, works, _ = queue_env
+    _stub_empty_gates(monkeypatch)
+    _write_work(works, "work-a", title="Work A")
+
+    first = client.post(
+        "/works/work-a/rate",
+        json={
+            "quality": 7,
+            "fit": 7,
+            "surface": "companion-app",
+            "selected_reasons": ["data:wrong-artist", "data:wrong-title"],
+        },
+    )
+    assert first.status_code == 200
+    store.invalidate_ratings_cache()
+    assert client.get("/queues/data-concerns").json()["works"][0]["reasons"] == [
+        "Wrong artist",
+        "Wrong title",
+    ]
+
+    # Deselect one concern and save via the API.
+    second = client.post(
+        "/works/work-a/rate",
+        json={
+            "quality": 7,
+            "fit": 7,
+            "surface": "companion-app",
+            "selected_reasons": ["data:wrong-artist"],
+        },
+    )
+    assert second.status_code == 200
+    store.invalidate_ratings_cache()
+    after_partial = client.get("/queues/data-concerns").json()
+    assert after_partial["total"] == 1
+    assert after_partial["works"][0]["reasons"] == ["Wrong artist"]
+    assert client.get("/review").json()["data_concerns"]["count"] == 1
+
+    # Deselect the remaining concern and save via the API -> measured count of zero.
+    third = client.post(
+        "/works/work-a/rate",
+        json={
+            "quality": 7,
+            "fit": 7,
+            "surface": "companion-app",
+            "selected_reasons": [],
+        },
+    )
+    assert third.status_code == 200
+    store.invalidate_ratings_cache()
+    after_clear = client.get("/queues/data-concerns").json()
+    assert after_clear["total"] == 0
+    assert after_clear["works"] == []
+    review_dc = client.get("/review").json()["data_concerns"]
+    assert review_dc["available"] is True
+    assert review_dc["count"] == 0
+    assert review_dc["blocking"] is False
+
+
+def test_data_concerns_handles_null_timestamp_and_non_string_work_id(queue_env) -> None:
+    """Malformed timestamp/work_id fields inside valid JSON objects must not crash projection."""
+    client, works, _ = queue_env
+    _write_work(works, "work-a", title="Work A")
+    store.append_rating(
+        {"work_id": ["not-a-string"], "ts": None, "selected_reasons": ["data:wrong-artist"]}
+    )
+    store.append_rating(
+        {"work_id": "work-a", "ts": None, "selected_reasons": ["data:wrong-artist"]}
+    )
+    store.append_rating(
+        {
+            "work_id": "work-a",
+            "ts": "2026-10-01T00:00:00Z",
+            "selected_reasons": ["data:wrong-title"],
+        }
+    )
+    store.invalidate_ratings_cache()
+
+    resp = client.get("/queues/data-concerns")
+    assert resp.status_code == 200
+    assert [row["work_id"] for row in resp.json()["works"]] == ["work-a"]
+    assert resp.json()["works"][0]["reasons"] == ["Wrong title"]
+
+
+def test_ui_review_link_and_picker_open_same_queue_with_reasons(
+    queue_env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     node = shutil.which("node")
     assert node is not None, "node is required to execute UI handlers"
+
+    client, works, _ = queue_env
+    _stub_empty_gates(monkeypatch)
+    _write_work(works, "work-a", title="Work A", artist={"name": "Artist A"}, year=1650)
+    _write_work(works, "work-b", title="Work B", artist={"name": "Artist B"}, year=1660)
+
+    assert (
+        client.post(
+            "/works/work-a/rate",
+            json={
+                "quality": 8,
+                "fit": 7,
+                "surface": "companion-app",
+                "selected_reasons": ["data:wrong-artist", "data:wrong-title"],
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/works/work-b/rate",
+            json={
+                "quality": 8,
+                "fit": 7,
+                "surface": "companion-app",
+                "selected_reasons": ["affect:somber"],
+            },
+        ).status_code
+        == 200
+    )
+    store.invalidate_ratings_cache()
+
+    live_review = client.get("/review").json()
+    live_queues = client.get("/queues").json()
+    live_queue = client.get("/queues/data-concerns").json()
+
+    corrupt_log = tmp_path / "corrupt-ui-ratings.jsonl"
+    corrupt_log.write_text("{broken\n", encoding="utf-8")
+    monkeypatch.setattr(store, "RATINGS_LOG", corrupt_log)
+    store.invalidate_ratings_cache()
+
+    unavail_review = client.get("/review").json()
+    unavail_queue_resp = client.get("/queues/data-concerns")
+    assert unavail_queue_resp.status_code == 503
+    unavail_queue_err = unavail_queue_resp.json()
 
     ui = api_main.UI_FILE.read_text(encoding="utf-8")
     slices = (
@@ -469,14 +603,26 @@ def test_ui_review_link_and_picker_open_same_queue_with_reasons(tmp_path: Path) 
         extracted.append(ui[s_idx:e_idx])
     runtime = "\n".join(extracted)
 
+    fixtures_js = (
+        f"const liveReviewPayload = {json.dumps(live_review)};\n"
+        f"const liveQueuesPayload = {json.dumps(live_queues)};\n"
+        f"const liveQueuePayload = {json.dumps(live_queue)};\n"
+        f"const unavailReviewPayload = {json.dumps(unavail_review)};\n"
+        f"const unavailQueueError = {json.dumps(unavail_queue_err)};\n"
+    )
+
     script = (
-        r"""
+        fixtures_js
+        + r"""
 const detailEl = { innerHTML: "", offsetTop: 0, classList: { add() {}, remove() {} } };
 const resultsEl = { innerHTML: "" };
 const toastEl = { textContent: "", classList: { add() {}, remove() {} } };
 const pickerEl = {
   value: "",
-  options: [{ value: "data-concerns", textContent: "Works flagged with data concerns (1)" }],
+  options: liveQueuesPayload.queues.map((q) => ({
+    value: q.key || q.name,
+    textContent: q.available === false ? `${q.name} (unavailable)` : `${q.name} (${q.n_works})`,
+  })),
   appendChild(opt) { this.options.push(opt); },
 };
 const document = {
@@ -499,51 +645,20 @@ const showDetailPanel = () => detailEl;
 const closeDetail = () => {};
 const syncDetailQueueControls = () => {};
 const ensureDossierSet = () => {};
-const realSetTimeout = global.setTimeout;
 global.setTimeout = (fn) => { fn(); return 0; };
 
-const reviewPayload = {
-  gates: [],
-  total_blocking: 0,
-  total_drainable: 0,
-  unmeasured_gates: [],
-  deadlocked_gates: [],
-  decisions_sources: [],
-  data_concerns: {
-    queue_key: "data-concerns",
-    label: "Works flagged with data concerns",
-    available: true,
-    count: 1,
-    blocking: false,
-    note: null,
-  },
-};
-const queuePayload = {
-  name: "Works flagged with data concerns",
-  key: "data-concerns",
-  description: "desc",
-  total: 1,
-  works: [
-    {
-      work_id: "work-a",
-      title: "Work A",
-      artist_name: "Artist A",
-      artist_wikidata_q: "",
-      year: 1650,
-      n_variants: 0,
-      _last_rating: null,
-      _last_quality: 8,
-      _last_fit: 7,
-      _n_ratings: 1,
-      reasons: ["Wrong artist", "Wrong title"],
-    },
-  ],
-};
+let reviewPayload = liveReviewPayload;
+let queueUnavailable = false;
 
 global.fetch = async (url) => {
   fetchedUrls.push(url);
   if (url === "/review") return { ok: true, json: async () => reviewPayload };
-  if (url === "/queues/data-concerns") return { ok: true, json: async () => queuePayload };
+  if (url === "/queues/data-concerns") {
+    if (queueUnavailable) {
+      return { ok: false, status: 503, json: async () => unavailQueueError };
+    }
+    return { ok: true, json: async () => liveQueuePayload };
+  }
   return { ok: false, status: 404, json: async () => ({}) };
 };
 
@@ -556,34 +671,44 @@ global.fetch = async (url) => {
   const reviewHtml = detailEl.innerHTML;
   const hasReviewLink = reviewHtml.includes('openNamedQueue(&quot;data-concerns&quot;)');
 
+  // Table mode via Review link vs picker.
+  galleryMode = false;
   await openNamedQueue("data-concerns");
-  const fromReviewHtml = resultsEl.innerHTML;
+  const fromReviewTableHtml = resultsEl.innerHTML;
   const fromReviewQueue = [...workQueue];
 
   resultsEl.innerHTML = "";
   pickerEl.value = "data-concerns";
   await loadQueueFromPicker();
-  const fromPickerHtml = resultsEl.innerHTML;
+  const fromPickerTableHtml = resultsEl.innerHTML;
   const fromPickerQueue = [...workQueue];
 
-  reviewPayload.data_concerns = {
-    queue_key: "data-concerns",
-    label: "Works flagged with data concerns",
-    available: false,
-    count: null,
-    blocking: false,
-    note: "ratings log could not be read",
-  };
+  // Gallery mode also renders both reasons.
+  galleryMode = true;
+  renderListPayload(lastListPayload);
+  const galleryHtml = resultsEl.innerHTML;
+
+  // Unreadable ratings log renders unavailable on Review and surfaces 503 message.
+  reviewPayload = unavailReviewPayload;
+  queueUnavailable = true;
   await loadReview();
   const unavailableHtml = detailEl.innerHTML;
+  pickerEl.value = "data-concerns";
+  await loadQueueFromPicker();
+  const unavailableToast = toastEl.textContent;
 
   console.log(JSON.stringify({
     hasReviewLink,
     fromReviewQueue,
     fromPickerQueue,
-    sameHtml: fromReviewHtml === fromPickerHtml,
-    hasBothReasons: fromReviewHtml.includes("Wrong artist") && fromReviewHtml.includes("Wrong title"),
-    unavailableShowsPill: unavailableHtml.includes("unavailable") && !unavailableHtml.includes("Open queue"),
+    sameHtml: fromReviewTableHtml === fromPickerTableHtml,
+    tableHasBothReasons:
+      fromReviewTableHtml.includes("Wrong artist") && fromReviewTableHtml.includes("Wrong title"),
+    galleryHasBothReasons:
+      galleryHtml.includes("Wrong artist") && galleryHtml.includes("Wrong title"),
+    unavailableShowsPill:
+      unavailableHtml.includes("unavailable") && !unavailableHtml.includes("Open queue"),
+    unavailableToast,
     fetchedQueueUrls: fetchedUrls.filter(u => u.startsWith("/queues/")),
   }));
 })();
@@ -598,6 +723,12 @@ global.fetch = async (url) => {
     assert result["fromReviewQueue"] == ["work-a"]
     assert result["fromPickerQueue"] == ["work-a"]
     assert result["sameHtml"] is True
-    assert result["hasBothReasons"] is True
+    assert result["tableHasBothReasons"] is True
+    assert result["galleryHasBothReasons"] is True
     assert result["unavailableShowsPill"] is True
-    assert result["fetchedQueueUrls"] == ["/queues/data-concerns", "/queues/data-concerns"]
+    assert "ratings log could not be read" in result["unavailableToast"]
+    assert result["fetchedQueueUrls"] == [
+        "/queues/data-concerns",
+        "/queues/data-concerns",
+        "/queues/data-concerns",
+    ]

@@ -785,11 +785,11 @@ def _ratings_by_work() -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = defaultdict(list)
     for ev in events:
         wid = ev.get("work_id")
-        if wid:
+        if isinstance(wid, str) and wid:
             out[wid].append(ev)
     # Keep per-work lists sorted by ts so [-1] is the latest
     for wid in out:
-        out[wid].sort(key=lambda e: e.get("ts", ""))
+        out[wid].sort(key=lambda e: str(e.get("ts") or ""))
     _RATINGS_BY_WORK = out
     return out
 

@@ -3275,7 +3275,15 @@
       closeDetail();
       try {
         const r = await fetch(`/queues/${encodeURIComponent(key)}`);
-        if (!r.ok) { toast("queue load failed: " + r.status); return; }
+        if (!r.ok) {
+          let msg = "queue load failed: " + r.status;
+          try {
+            const err = await r.json();
+            if (err && err.detail && err.detail.message) msg = err.detail.message;
+          } catch (_e) {}
+          toast(msg);
+          return;
+        }
         const d = await r.json();
         renderListPayload(d);
         if (d.works && d.works.length > 0) {
