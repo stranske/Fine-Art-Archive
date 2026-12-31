@@ -258,7 +258,9 @@ function dispatchKey(key, extra = {}) {
     shiftKey: !!extra.shiftKey,
     target: { tagName: extra.tagName || "BODY" },
     preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.propagationStopped = true; },
     defaultPrevented: false,
+    propagationStopped: false,
   };
   for (const fn of keydownListeners) fn(ev);
   return ev;

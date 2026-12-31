@@ -1842,16 +1842,21 @@ def test_operator_ui_preview_caption_conditional_on_saved_feed():
     assert "einkPreviewCaptionHtml()" in ui.split("einkUpdatePreviewCaption", 1)[1]
 
 
-def test_ui_preview_caption_deliberate_break_and_restore():
+def test_ui_preview_caption_deliberate_break_and_restore(tmp_path):
     """einkPreviewCaptionHtml must branch on einkCardPlaylistId (issue #925).
 
     Returning only the parity caption string — the pre-#925 bug — must fail the
     UI harness and the static caption guard. This test runs that loop without
     leaving a break in the tree.
+
+    Uses a temp copy of ``index.html`` (``FAA_UI_FILE``) so pytest-xdist workers
+    do not race on the checked-in UI file.
     """
     from fine_art_archive.api.main import UI_FILE
 
     text = UI_FILE.read_text(encoding="utf-8")
+    ui_copy = tmp_path / "index.html"
+    ui_copy.write_text(text, encoding="utf-8")
     start = text.index("    function einkPreviewCaptionHtml() {")
     end = text.index("    function einkUpdatePreviewCaption()", start)
     broken_fn = (
@@ -1872,13 +1877,18 @@ def test_ui_preview_caption_deliberate_break_and_restore():
         "-o",
         "addopts=",
     )
+    subprocess_env = {**os.environ, "FAA_UI_FILE": str(ui_copy)}
 
-    baseline = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+    baseline = subprocess.run(
+        pytest_args, capture_output=True, text=True, timeout=120, env=subprocess_env
+    )
     assert baseline.returncode == 0, baseline.stdout + baseline.stderr
 
     try:
-        UI_FILE.write_text(text[:start] + broken_fn + text[end:], encoding="utf-8")
-        failure = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+        ui_copy.write_text(text[:start] + broken_fn + text[end:], encoding="utf-8")
+        failure = subprocess.run(
+            pytest_args, capture_output=True, text=True, timeout=120, env=subprocess_env
+        )
         assert failure.returncode != 0, "expected harness failures after caption break"
         combined = failure.stdout + failure.stderr
         assert " failed" in combined
@@ -1887,9 +1897,11 @@ def test_ui_preview_caption_deliberate_break_and_restore():
             or "card export will use saved feed" in combined
         )
     finally:
-        UI_FILE.write_text(text, encoding="utf-8")
+        ui_copy.write_text(text, encoding="utf-8")
 
-    restored = subprocess.run(pytest_args, capture_output=True, text=True, timeout=120)
+    restored = subprocess.run(
+        pytest_args, capture_output=True, text=True, timeout=120, env=subprocess_env
+    )
     assert restored.returncode == 0, restored.stdout + restored.stderr
 
 
