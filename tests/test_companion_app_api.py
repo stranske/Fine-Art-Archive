@@ -288,10 +288,7 @@ def test_rating_taxonomy(client: TestClient) -> None:
     assert "groups" in r.json()
 
 
-def test_ratings_summary_empty(
-    client: TestClient,
-    isolated_ratings_log: Path,
-) -> None:
+def test_ratings_summary_empty(client: TestClient, isolated_ratings_log: Path) -> None:
     r = client.get("/ratings/summary")
     assert r.status_code == 200
     assert r.json()["n_events"] == 0

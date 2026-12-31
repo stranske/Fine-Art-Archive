@@ -2825,6 +2825,8 @@
     function renderDetail(data) {
       leaveCompareView();
       const wid = data.work_id;
+      // Modality (IRR/XR/…) is per displayed work; keep A's layer until B actually renders.
+      if (wid !== renderedWorkId) currentModality = null;
       renderedWorkId = wid;
       currentWorkId = wid;
       requestedWorkId = wid;
@@ -2951,13 +2953,13 @@
          <div class="detail-split">
            <div>
              <div class="image-pane" id="image-pane">
-               <img src="${fullResOn ? `/works/${encodeURIComponent(wid)}/image?max=8192` : `/works/${encodeURIComponent(wid)}/image?max=1600`}"
+               <img src="${paneImgUrl(wid)}"
                     alt="${(data.title || "").replace(/"/g,"&quot;")}"
                     onerror="this.outerHTML='<div class=&quot;placeholder&quot;>No image available for this work (${wid})</div>'">
              </div>
              ${(data.modalities && data.modalities.length) ? `<div class="modality-bar">
-               <button class="modality-btn active" data-mod="" onclick="setModality('${wid}','')">Visible</button>
-               ${data.modalities.map(m => `<button class="modality-btn" data-mod="${m.modality}" onclick="setModality('${wid}','${m.modality}')" title="${(m.source||'') + (m.license?(' · '+m.license):'')}">${m.label || m.modality}</button>`).join("")}
+               <button class="modality-btn${(currentModality || "") === "" ? " active" : ""}" data-mod="" onclick="setModality('${wid}','')">Visible</button>
+               ${data.modalities.map(m => `<button class="modality-btn${currentModality === m.modality ? " active" : ""}" data-mod="${m.modality}" onclick="setModality('${wid}','${m.modality}')" title="${(m.source||'') + (m.license?(' · '+m.license):'')}">${m.label || m.modality}</button>`).join("")}
              </div>` : ""}
              ${data._file_health === "truncated" ? `<div class="placeholder"
                style="border:1px solid var(--accent,#c00);padding:8px;margin-top:6px;border-radius:6px">
