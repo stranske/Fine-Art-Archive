@@ -1272,6 +1272,7 @@
         maxZoomPixelRatio: 2, animationTime: 0.6, blendTime: 0.1, visibilityRatio: 1,
         tileSources: _dzTileSource(wid, first),
       });
+      document.removeEventListener("keydown", _dzEsc);
       document.addEventListener("keydown", _dzEsc);
     }
     function dzSetLayer(layerName) {
@@ -1284,8 +1285,10 @@
     }
     function closeDeepZoom() {
       document.removeEventListener("keydown", _dzEsc);
+      const ov = document.getElementById("osd-overlay");
+      if (!ov && !_osd) return;
       if (_osd) { try { _osd.destroy(); } catch (e) { /* ignore */ } _osd = null; }
-      document.getElementById("osd-overlay")?.remove();
+      ov?.remove();
     }
     function _dzEsc(e) { if (e.key === "Escape") { e.stopPropagation(); closeDeepZoom(); } }
     function toggleFullscreen() {
@@ -3071,6 +3074,18 @@
 
       // Reset prefix if held too long
       if (keyPrefix && Date.now() - keyPrefixAt > 1500) keyPrefix = null;
+
+      if (document.getElementById("osd-overlay")) {
+        // Deep-zoom overlay owns the keyboard: rating / queue shortcuts must
+        // not affect the work underneath while gigapixel tiles are open.
+        if (e.key === "Escape" && !document.fullscreenElement) {
+          e.preventDefault();
+          closeDeepZoom();
+          keyPrefix = null;
+        }
+        if (e.key === "Enter") e.preventDefault();
+        return;
+      }
 
       if (e.key === "Escape") {
         // In fullscreen, let the browser handle Esc (exits fullscreen) and

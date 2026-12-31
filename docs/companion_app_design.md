@@ -130,6 +130,9 @@ Queues are ordered `work_id` lists the detail view walks with **← / →** and 
 - When `/works/{id}/deepzoom` returns layers, **Deep zoom** opens an OpenSeadragon overlay;
   tiles are proxied/cached at `/works/{id}/dz/{layer}/{level}/{tile}` for institution-hosted
   pyramids (e.g. KHM/Getty). Esc closes the overlay without leaving the work.
+- While the Deep Zoom overlay is open (outside browser fullscreen), **Escape** dismisses only the
+  overlay; a second Escape returns to the list. **← / →**, rating keys (`q`/`f` + digits), and
+  **Enter** do not navigate or rate the covered work until the overlay is closed.
 
 **Research depth (dossier)**
 

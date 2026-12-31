@@ -51,7 +51,12 @@ from .config import (
 
 logger = logging.getLogger(__name__)
 
-UI_FILE = REPO_ROOT / "src" / "fine_art_archive" / "ui" / "index.html"
+_ui_file_override = os.environ.get("FAA_UI_FILE")
+UI_FILE = (
+    Path(_ui_file_override).resolve()
+    if _ui_file_override
+    else REPO_ROOT / "src" / "fine_art_archive" / "ui" / "index.html"
+)
 HTMX_VERSION = "1.9.10"
 HTMX_FILE = REPO_ROOT / "src" / "fine_art_archive" / "ui" / "vendor" / "htmx.min.js"
 # The detector that fills the upgrade CSV is a workspace script, not a repo one
