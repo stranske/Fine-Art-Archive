@@ -934,6 +934,19 @@ def test_preference_diverse_mixed_pool_one_missing_quality_refuses_without_write
     assert exported.status_code == 400, exported.text
     assert not bad_card.exists()
     assert (good_card / "playlist.json").read_bytes() == good_manifest
+    repeat_good = client.post(
+        "/eink/playlist/export",
+        json={
+            "playlist_id": saved["id"],
+            "path": str(tmp_path / "card-good-repeat"),
+            "write": True,
+        },
+    )
+    assert repeat_good.status_code == 200, repeat_good.text
+    assert (
+        json.loads((tmp_path / "card-good-repeat" / "playlist.json").read_text())["items"]
+        == json.loads(good_manifest.decode())["items"]
+    )
 
 
 @pytest.mark.parametrize("write", [False, True])
