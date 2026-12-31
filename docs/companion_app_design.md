@@ -77,8 +77,17 @@ somewhat objective) and **fit** (how much you want to see it in rotation right n
 
 **Downstream**
 
-- Preference modeling (Phase C) consumes these events; data-concern chips route to fix queues,
-  not the preference vector.
+- Preference modeling (Phase C) consumes the numeric rating axes and sidecars; `data:*` concern
+  chips route to the computed **`data-concerns`** fix queue (`GET /queues/data-concerns`, also
+  linked as a non-blocking entry on Review via `GET /review`), never into the preference vector.
+- **Clearing rule:** for each work, rating events are replayed in chronological `ts` order. Any
+  later event carrying a `selected_reasons` list (including `[]`) replaces the work's open `data:*`
+  concerns — deselecting one chip leaves the others open, and saving with no `data:*` chips clears
+  the work from the queue. Legacy events that carry no chip information (`selected_reasons` absent
+  or `null`) do not clear previously flagged `data:*` concerns.
+- **Unreadable log:** if `ratings_log.jsonl` cannot be read or contains corrupt lines, the
+  projection reports the queue as **unavailable** (`available: false`, `count: null` on Review and
+  `503` from `GET /queues/data-concerns`) rather than pretending zero concerns are open.
 
 ## Queues
 

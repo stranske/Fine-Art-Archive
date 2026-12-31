@@ -711,17 +711,28 @@ _RATINGS_CACHE: list[dict] | None = None
 _RATINGS_BY_WORK: dict[str, list[dict]] | None = None
 _RATINGS_SIGNATURE: _FileSignature | None = None
 _RATINGS_CORRUPT_LINES = 0
+_RATINGS_UNREADABLE = False
 
 
 def _load_ratings() -> list[dict]:
     """Load all rating events, reloading when the log file changes."""
-    global _RATINGS_CACHE, _RATINGS_BY_WORK, _RATINGS_SIGNATURE, _RATINGS_CORRUPT_LINES
-    signature = _file_signature(RATINGS_LOG)
+    global _RATINGS_CACHE, _RATINGS_BY_WORK, _RATINGS_SIGNATURE
+    global _RATINGS_CORRUPT_LINES, _RATINGS_UNREADABLE
+    try:
+        signature = _file_signature(RATINGS_LOG)
+    except OSError:
+        _RATINGS_CACHE = None
+        _RATINGS_BY_WORK = None
+        _RATINGS_SIGNATURE = None
+        _RATINGS_CORRUPT_LINES = 0
+        _RATINGS_UNREADABLE = True
+        return []
     if signature is None:
         _RATINGS_CACHE = []
         _RATINGS_BY_WORK = None
         _RATINGS_SIGNATURE = None
         _RATINGS_CORRUPT_LINES = 0
+        _RATINGS_UNREADABLE = False
         return []
     if _RATINGS_CACHE is not None and signature == _RATINGS_SIGNATURE:
         return _RATINGS_CACHE
@@ -734,45 +745,63 @@ def _load_ratings() -> list[dict]:
                 if not line:
                     continue
                 try:
-                    events.append(json.loads(line))
+                    parsed = json.loads(line)
                 except json.JSONDecodeError:
                     corrupt_lines += 1
+                    continue
+                if not isinstance(parsed, dict):
+                    corrupt_lines += 1
+                    continue
+                events.append(parsed)
     except FileNotFoundError:
         _RATINGS_CACHE = []
         _RATINGS_BY_WORK = None
         _RATINGS_SIGNATURE = None
         _RATINGS_CORRUPT_LINES = 0
+        _RATINGS_UNREADABLE = False
+        return []
+    except (OSError, UnicodeError):
+        _RATINGS_CACHE = None
+        _RATINGS_BY_WORK = None
+        _RATINGS_SIGNATURE = None
+        _RATINGS_CORRUPT_LINES = 0
+        _RATINGS_UNREADABLE = True
         return []
     _RATINGS_CACHE = events
     _RATINGS_BY_WORK = None
     _RATINGS_SIGNATURE = signature
     _RATINGS_CORRUPT_LINES = corrupt_lines
+    _RATINGS_UNREADABLE = False
     return events
 
 
 def _ratings_by_work() -> dict[str, list[dict]]:
     global _RATINGS_BY_WORK
-    _load_ratings()
+    events = _load_ratings()
+    if _RATINGS_UNREADABLE:
+        return {}
     if _RATINGS_BY_WORK is not None:
         return _RATINGS_BY_WORK
     out: dict[str, list[dict]] = defaultdict(list)
-    for ev in _load_ratings():
+    for ev in events:
         wid = ev.get("work_id")
-        if wid:
+        if isinstance(wid, str) and wid:
             out[wid].append(ev)
     # Keep per-work lists sorted by ts so [-1] is the latest
     for wid in out:
-        out[wid].sort(key=lambda e: e.get("ts", ""))
+        out[wid].sort(key=lambda e: str(e.get("ts") or ""))
     _RATINGS_BY_WORK = out
     return out
 
 
 def invalidate_ratings_cache() -> None:
-    global _RATINGS_CACHE, _RATINGS_BY_WORK, _RATINGS_SIGNATURE, _RATINGS_CORRUPT_LINES
+    global _RATINGS_CACHE, _RATINGS_BY_WORK, _RATINGS_SIGNATURE
+    global _RATINGS_CORRUPT_LINES, _RATINGS_UNREADABLE
     _RATINGS_CACHE = None
     _RATINGS_BY_WORK = None
     _RATINGS_SIGNATURE = None
     _RATINGS_CORRUPT_LINES = 0
+    _RATINGS_UNREADABLE = False
 
 
 def append_rating(event: dict) -> None:
@@ -792,6 +821,45 @@ def ratings_corrupt_line_count() -> int:
 def latest_rating(work_id: str) -> dict | None:
     events = _ratings_by_work().get(work_id) or []
     return events[-1] if events else None
+
+
+def open_data_concerns() -> dict[str, list[str]] | None:
+    """Group open ``data:*`` chips by work_id, newest-flagged first.
+
+    Returns ``None`` when the ratings log cannot be read or contains corrupt
+    lines, so callers report the source as unavailable rather than empty.
+
+    Events are applied per work in chronological ``ts`` order:
+    - Any event whose ``selected_reasons`` is a list replaces that work's open
+      ``data:*`` chips (deselecting one leaves the rest; deselecting all clears
+      the work).
+    - Legacy events without a ``selected_reasons`` list carry no chip
+      information and leave previously open concerns unchanged.
+    """
+    by_work = _ratings_by_work()
+    if _RATINGS_UNREADABLE or _RATINGS_CORRUPT_LINES > 0:
+        return None
+    open_entries: list[tuple[str, str, list[str]]] = []
+    for work_id, events in by_work.items():
+        open_chips: list[str] = []
+        updated_at = ""
+        for ev in events:
+            raw_reasons = ev.get("selected_reasons")
+            if not isinstance(raw_reasons, list):
+                continue
+            open_chips = list(
+                dict.fromkeys(
+                    chip
+                    for chip in raw_reasons
+                    if isinstance(chip, str) and chip.startswith("data:")
+                )
+            )
+            updated_at = str(ev.get("ts") or "")
+        if open_chips:
+            open_entries.append((updated_at, work_id, open_chips))
+    open_entries.sort(key=lambda item: item[1])
+    open_entries.sort(key=lambda item: item[0], reverse=True)
+    return {work_id: chips for _ts, work_id, chips in open_entries}
 
 
 def list_ratings_for(work_id: str) -> list[dict]:
