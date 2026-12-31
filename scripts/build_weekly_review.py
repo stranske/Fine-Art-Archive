@@ -139,14 +139,43 @@ def grant_authority_from_permissions(text: str) -> dict[str, Any]:
         operation_plain = re.sub(r"[*_~`]", "", operation)
         operation_lower = operation_plain.lower()
         scope_lower = re.sub(r"[*_~`]", "", scope).lower()
+        combined_lower = f"{scope_lower} {operation_lower}"
+        works_target = bool(re.search(r"art/works", operation_plain, re.IGNORECASE))
         direct_destination = bool(
             re.search(r"(?:→|->|\bto\b)\s*Art/works(?:/|\b)", operation_plain)
         )
-        permitted = (
-            "promot" in f"{scope_lower} {operation_lower}"
-            or ("write-new" in operation_lower and "Art/works" in operation_plain)
-            or (direct_destination and "restore" not in operation_lower)
+        explicit_prohibition = bool(
+            (
+                re.search(r"\b(?:must|may)\s+not\b", combined_lower)
+                and re.search(r"\bpromot", combined_lower)
+            )
+            or (
+                re.search(r"\b(?:must|may)\s+not\b", operation_lower)
+                and "write-new" in operation_lower
+            )
+            or (re.search(r"\bnever\s+to\b", operation_lower) and works_target)
         )
+        if explicit_prohibition:
+            continue
+        descriptive_promotion = bool(
+            re.search(r"\b(?:previously|already)\s+promoted\b", combined_lower)
+            or re.search(r"\bpromoted\s+master\b", combined_lower)
+        )
+        affirmative_promote = (
+            bool(re.search(r"\bpromot", combined_lower)) and not descriptive_promotion
+        )
+        write_new_to_works = (
+            "write-new" in operation_lower
+            and works_target
+            and not re.search(r"\b(?:must|may)\s+not\b", operation_lower)
+        )
+        destination_move = (
+            direct_destination
+            and "restore" not in operation_lower
+            and not re.search(r"\bnever\s+to\b", operation_lower)
+            and not re.search(r"\b(?:must|may)\s+not\b", operation_lower)
+        )
+        permitted = affirmative_promote or write_new_to_works or destination_move
         if not permitted:
             continue
         promotion.add(grant)
