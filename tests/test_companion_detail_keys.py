@@ -852,6 +852,11 @@ nextDeferredFor("work-a").resolve({
 });
 await loadA;
 
+dispatchKey("q");
+dispatchKey("7");
+dispatchKey("f");
+dispatchKey("5");
+
 await openDeepZoom("work-a", "Painting A");
 dispatchKey("ArrowRight");
 dispatchKey("q");
@@ -864,6 +869,8 @@ console.log(JSON.stringify({
   workRequests,
   queueIndex,
   currentWorkId,
+  currentQuality,
+  currentFit,
   overlayOpen: !!document.getElementById("osd-overlay"),
 }));
 """,
@@ -874,3 +881,5 @@ console.log(JSON.stringify({
     assert observed["workRequests"] == ["work-a"]
     assert observed["queueIndex"] == 0
     assert observed["currentWorkId"] == "work-a"
+    assert observed["currentQuality"] == 7
+    assert observed["currentFit"] == 5
