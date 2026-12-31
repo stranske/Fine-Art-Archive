@@ -605,7 +605,14 @@ def test_build_weekly_review_main_honors_frontier_and_staging_env_overrides(
     assert [row["wid"] for row in generated["unpromoted"]] == ["wid-staged-001"]
 
 
-def _write_workspace_inputs(workspace: Path, works: Path) -> None:
+def _write_workspace_inputs(
+    workspace: Path,
+    works: Path,
+    *,
+    scope: str = "promote acquisitions",
+    operation: str = "write-new to Art/works",
+    term: str = "standing",
+) -> None:
     workspace.mkdir()
     (workspace / "staging_acquisitions").mkdir()
     (workspace / "discovery_frontier.json").write_text(
@@ -613,7 +620,7 @@ def _write_workspace_inputs(workspace: Path, works: Path) -> None:
     )
     (workspace / "permissions.md").write_text(
         "| Grant | Owner | Scope | Operation | Term |\n"
-        "| G55 | owner | promote acquisitions | write-new to Art/works | standing |\n",
+        f"| G55 | owner | {scope} | {operation} | {term} |\n",
         encoding="utf-8",
     )
     (workspace / "operations.log").write_text(
@@ -621,6 +628,199 @@ def _write_workspace_inputs(workspace: Path, works: Path) -> None:
         f"{works}/wid-001/master.jpg | automation | promoted\n",
         encoding="utf-8",
     )
+
+
+GRANT_REVIEW_DATE = "2026-09-27"
+WORK_ID = "wid-001"
+
+
+def _grant_review_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    scope: str,
+    operation: str,
+    term: str,
+) -> tuple[ModuleType, ModuleType, Path, Path, Path]:
+    builder = load_builder()
+    renderer = load_renderer()
+    workspace = tmp_path / "workspace"
+    works = tmp_path / "archive" / "works"
+    reports = tmp_path / "reports"
+    work_dir = works / WORK_ID
+    work_dir.mkdir(parents=True)
+    (work_dir / "master.jpg").write_bytes(b"jpeg")
+    (work_dir / "meta.json").write_text(
+        json.dumps(
+            {
+                "work_id": WORK_ID,
+                "title": {"canonical": "Review work"},
+                "artist": {"canonical": {"display_name": "An Artist"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _write_workspace_inputs(workspace, works, scope=scope, operation=operation, term=term)
+    permissions = workspace / "permissions.md"
+    operations = workspace / "operations.log"
+    monkeypatch.setenv("FAA_WORKSPACE", str(workspace))
+    monkeypatch.delenv("FAA_FRONTIER_JSON", raising=False)
+    monkeypatch.delenv("FAA_STAGING_ROOT", raising=False)
+    monkeypatch.setattr(builder, "REPORTS", reports)
+    monkeypatch.setattr(renderer, "REPORTS", reports)
+    return builder, renderer, works, permissions, operations
+
+
+def _build_and_render_grant_case(
+    builder: ModuleType,
+    renderer: ModuleType,
+    works: Path,
+    reports: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[dict, str]:
+    assert (
+        builder.main(
+            [
+                "--date",
+                GRANT_REVIEW_DATE,
+                "--works-root",
+                str(works),
+                "--reports-dir",
+                str(reports),
+            ]
+        )
+        == 0
+    )
+    generated = json.loads(
+        (reports / f"weekly_review_{GRANT_REVIEW_DATE}.json").read_text(encoding="utf-8")
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["render_weekly_review.py", "--date", GRANT_REVIEW_DATE, "--serve-dir", ""]
+    )
+    renderer.main()
+    rendered = (reports / f"weekly_review_{GRANT_REVIEW_DATE}.html").read_text(encoding="utf-8")
+    return generated, rendered
+
+
+@pytest.mark.parametrize(
+    ("scope", "operation", "term"),
+    [
+        pytest.param(
+            "must not promote acquisitions",
+            "write-new to Art/works",
+            "standing",
+            id="must-not-promote",
+        ),
+        pytest.param(
+            "acquisitions", "may not write-new to Art/works", "standing", id="may-not-write-new"
+        ),
+        pytest.param("acquisitions", "copy never to Art/works", "standing", id="never-to-works"),
+        pytest.param(
+            "quarantine",
+            "move previously promoted work to quarantine",
+            "standing",
+            id="incidental-previously-promoted",
+        ),
+        pytest.param(
+            "quarantine",
+            "move promoted master to quarantine",
+            "standing",
+            id="incidental-promoted-master-only",
+        ),
+    ],
+)
+def test_grant_denial_rows_leave_ungranted_and_render_both_decisions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scope: str,
+    operation: str,
+    term: str,
+) -> None:
+    builder, renderer, works, permissions, operations = _grant_review_fixture(
+        tmp_path, monkeypatch, scope=scope, operation=operation, term=term
+    )
+    reports = tmp_path / "reports"
+    permissions_before = permissions.read_bytes()
+    operations_before = operations.read_bytes()
+
+    generated, rendered = _build_and_render_grant_case(
+        builder, renderer, works, reports, monkeypatch
+    )
+
+    assert generated["grants"]["promotion_authorized"] == []
+    assert generated["grants"]["standing_acquisition"] == []
+    assert generated["ungranted"]["total"] == 1
+    assert generated["ungranted"]["by_grant"]["G55"][0]["wid"] == WORK_ID
+    assert 'id="grant_attribution"' in rendered
+    assert 'id="acquisition_grant"' in rendered
+    assert permissions.read_bytes() == permissions_before
+    assert operations.read_bytes() == operations_before
+
+
+@pytest.mark.parametrize(
+    ("scope", "operation", "term", "standing_acquisition", "expect_acquisition_decision"),
+    [
+        pytest.param(
+            "promote acquisitions",
+            "write-new to Art/works",
+            "standing",
+            ["G55"],
+            False,
+            id="standing-promote-acquisitions",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "write-new to Art/works",
+            "one-time",
+            [],
+            True,
+            id="one-time-affirmative-grant",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "write-new to Art/works; must not overwrite existing files",
+            "standing",
+            ["G55"],
+            False,
+            id="standing-write-new-with-overwrite-prohibition",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "write-new to Art/works; never to quarantine",
+            "standing",
+            ["G55"],
+            False,
+            id="standing-write-new-never-to-quarantine",
+        ),
+    ],
+)
+def test_affirmative_grant_rows_authorize_promotion_without_false_ungranted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scope: str,
+    operation: str,
+    term: str,
+    standing_acquisition: list[str],
+    expect_acquisition_decision: bool,
+) -> None:
+    builder, renderer, works, permissions, operations = _grant_review_fixture(
+        tmp_path, monkeypatch, scope=scope, operation=operation, term=term
+    )
+    reports = tmp_path / "reports"
+    permissions_before = permissions.read_bytes()
+    operations_before = operations.read_bytes()
+
+    generated, rendered = _build_and_render_grant_case(
+        builder, renderer, works, reports, monkeypatch
+    )
+
+    assert generated["grants"]["promotion_authorized"] == ["G55"]
+    assert generated["grants"]["standing_acquisition"] == standing_acquisition
+    assert generated["ungranted"]["total"] == 0
+    assert 'id="grant_attribution"' not in rendered
+    assert ('id="acquisition_grant"' in rendered) is expect_acquisition_decision
+    assert permissions.read_bytes() == permissions_before
+    assert operations.read_bytes() == operations_before
 
 
 @pytest.mark.parametrize("primary", [None, ""], ids=["unset", "empty"])

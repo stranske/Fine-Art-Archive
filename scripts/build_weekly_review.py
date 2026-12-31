@@ -139,14 +139,38 @@ def grant_authority_from_permissions(text: str) -> dict[str, Any]:
         operation_plain = re.sub(r"[*_~`]", "", operation)
         operation_lower = operation_plain.lower()
         scope_lower = re.sub(r"[*_~`]", "", scope).lower()
+        combined_lower = f"{scope_lower} {operation_lower}"
+        works_target = bool(re.search(r"art/works", operation_plain, re.IGNORECASE))
         direct_destination = bool(
             re.search(r"(?:→|->|\bto\b)\s*Art/works(?:/|\b)", operation_plain)
         )
-        permitted = (
-            "promot" in f"{scope_lower} {operation_lower}"
-            or ("write-new" in operation_lower and "Art/works" in operation_plain)
-            or (direct_destination and "restore" not in operation_lower)
+        prohibit_promote = bool(
+            re.search(r"\b(?:must|may)\s+not\s+(?:\w+\s+)*promot", combined_lower)
         )
+        prohibit_write_new = bool(re.search(r"\b(?:must|may)\s+not\s+write-new", operation_lower))
+        prohibit_never_to_works = bool(
+            re.search(r"\bnever\s+to\s+art/works(?:/|\b)", operation_lower)
+        )
+        explicit_prohibition = prohibit_promote or prohibit_write_new or prohibit_never_to_works
+        if explicit_prohibition:
+            continue
+        descriptive_promotion = bool(
+            re.search(r"\b(?:previously|already)\s+promoted\b", combined_lower)
+            or re.search(r"\bpromoted\s+master\b", combined_lower)
+        )
+        affirmative_promote = (
+            bool(re.search(r"\bpromot", combined_lower)) and not descriptive_promotion
+        )
+        write_new_to_works = (
+            "write-new" in operation_lower and works_target and not prohibit_write_new
+        )
+        destination_move = (
+            direct_destination
+            and "restore" not in operation_lower
+            and not prohibit_never_to_works
+            and not prohibit_write_new
+        )
+        permitted = affirmative_promote or write_new_to_works or destination_move
         if not permitted:
             continue
         promotion.add(grant)
