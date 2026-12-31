@@ -19,6 +19,7 @@ def _extract_detail_runtime() -> str:
     slices = (
         ("    // ----- state -----", "    // ----- subject reviewer panel -----"),
         ("    // ----- queue navigation -----", "    // ----- viewport tier detection -----"),
+        ("    // ----- fullscreen / focus mode -----", "    // ----- chip toggle -----"),
         (
             "    // Fetch + render the full per-work rating history into the detail view.",
             "    // ----- URL hash handling: #wid=<id> opens that work on load -----",
@@ -78,6 +79,7 @@ const detailEl = {
   get innerHTML() { return this._html; },
   set innerHTML(v) {
     this._html = String(v);
+    syncImgFromDetailHtml();
     const posMatch = this._html.match(/<span class="pos">([^<]*)<\/span>/);
     toolbarState.posEl.textContent = posMatch ? posMatch[1] : "";
     const prevMatch = this._html.match(/<button\b[^>]*onclick="prevWork\(\)"[^>]*>/);
@@ -103,6 +105,22 @@ const notesEl = { value: "" };
 const surfaceEl = { value: "companion-app" };
 const fullresToggleEl = { textContent: "Full-res" };
 
+const imagePaneImg = {
+  _src: "",
+  get src() { return this._src; },
+  set src(v) {
+    this._src = String(v);
+    if (detailEl._html.includes("<img")) {
+      detailEl._html = detailEl._html.replace(/<img\s+src="[^"]*"/, `<img src="${this._src}"`);
+    }
+  },
+};
+
+function syncImgFromDetailHtml() {
+  const m = detailEl._html.match(/<img\s+src="([^"]+)"/);
+  imagePaneImg._src = m ? m[1] : "";
+}
+
 const document = {
   body: { classList: bodyClassList },
   fullscreenElement: null,
@@ -124,9 +142,37 @@ const document = {
     if (sel === "#detail .detail-toolbar .pos") return toolbarState.posEl;
     if (sel === '#detail .detail-toolbar button[data-nav="prev"]') return toolbarState.prevBtn;
     if (sel === '#detail .detail-toolbar button[data-nav="next"]') return toolbarState.nextBtn;
+    if (sel === "#image-pane img") return imagePaneImg;
     return null;
   },
-  querySelectorAll: () => [],
+  querySelectorAll: (sel) => {
+    if (sel !== ".modality-btn") return [];
+    const buttons = [];
+    const re = /<button class="modality-btn([^"]*)" data-mod="([^"]*)"/g;
+    let match;
+    while ((match = re.exec(detailEl._html)) !== null) {
+      const dataMod = match[2];
+      buttons.push({
+        dataset: { mod: dataMod },
+        classList: {
+          toggle(cls, on) {
+            if (cls !== "active") return;
+            const esc = dataMod.replace(/"/g, "&quot;");
+            const activeRe = new RegExp(
+              `<button class="modality-btn([^"]*)" data-mod="${esc.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")}"`
+            );
+            detailEl._html = detailEl._html.replace(activeRe, (_full, clsPart) => {
+              let next = clsPart.replace(/\\s*active/g, "");
+              if (on) next = next.includes("active") ? next : next + " active";
+              return `<button class="modality-btn${next}" data-mod="${esc}"`;
+            });
+          },
+        },
+      });
+    }
+    return buttons;
+  },
+  documentElement: { requestFullscreen: () => Promise.resolve() },
 };
 
 const window = { scrollTo: () => {} };
@@ -143,8 +189,6 @@ const htmx = {
 };
 
 // Non-detail helpers referenced by openWork / renderDetail / closeDetail.
-let fullResOn = false;
-let currentModality = null;
 const leaveCompareView = () => {};
 const renderSubjectPanel = (data) => `<div class="subject-panel">${data.work_id}</div>`;
 const renderDossierBrief = (_data, wid) => `<div class="dossier">${wid}</div>`;
@@ -163,14 +207,16 @@ global.setTimeout = (fn, ms) => {
   return realSetTimeout(fn, 0);
 };
 
-function makeWorkPayload(wid, title) {
-  return {
+function makeWorkPayload(wid, title, modalities) {
+  const payload = {
     work_id: wid,
     title: title || ("Title for " + wid),
     artist: { name: "Artist " + wid },
     year: "1650",
     files: { master: { dimensions_px: [1200, 900], size_bytes: 500000 }, variants: [] },
   };
+  if (modalities) payload.modalities = modalities;
+  return payload;
 }
 
 function nextDeferredFor(wid) {
@@ -200,12 +246,21 @@ function dispatchKey(key, extra = {}) {
 function inspectDetailHtml() {
   const html = detailEl.innerHTML;
   const imgMatch = html.match(/<img\s+src="([^"]+)"/);
+  const modActiveBtns = [];
+  const modBtnRe = /<button class="modality-btn([^"]*)" data-mod="([^"]*)"/g;
+  let modM;
+  while ((modM = modBtnRe.exec(html)) !== null) {
+    if (/\bactive\b/.test(modM[1])) modActiveBtns.push(modM[2]);
+  }
   const saveMatches = Array.from(
     html.matchAll(/onclick="submitRating\('([^']+)',\s*(false|true)\)"/g),
     (m) => ({ workId: m[1], advance: m[2] === "true" })
   );
   return {
     imgSrc: imgMatch ? imgMatch[1] : null,
+    activeModality: modActiveBtns.length === 1 ? modActiveBtns[0] : null,
+    modalityState: currentModality,
+    fullResOn,
     saveButtons: saveMatches,
     hasQueueBadge: html.includes('class="queue-badge"'),
     posText: toolbarState.posEl.textContent,
@@ -632,3 +687,138 @@ console.log(JSON.stringify({
     assert len(observed["ratingPosts"]) == 1
     assert observed["ratingPosts"][0]["url"] == "/works/work-b/rate"
     assert observed["ratingPosts"][0]["body"]["quality"] == 9
+
+
+def test_irr_on_a_then_b_without_layers_uses_visible_only_for_res_toggles(
+    tmp_path: Path,
+) -> None:
+    """After IRR on A, opening B must not request B's absent IRR layer on resolution toggles."""
+    observed = _run_node_scenario(
+        tmp_path,
+        "modality-a-to-b",
+        """
+workQueue = ["work-a", "work-b"];
+const loadA = openWork("work-a");
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "A", [{ modality: "IRR", label: "IRR" }]),
+});
+await loadA;
+setModality("work-a", "IRR");
+const onA = inspectDetailHtml();
+
+const loadB = openWork("work-b");
+nextDeferredFor("work-b").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-b", "B"),
+});
+await loadB;
+const onB = inspectDetailHtml();
+
+toggleFullRes();
+const onBFull = inspectDetailHtml();
+toggleFullRes();
+const onBThumb = inspectDetailHtml();
+
+console.log(JSON.stringify({ onA, onB, onBFull, onBThumb }));
+""",
+    )
+
+    assert observed["onA"]["imgSrc"] == "/works/work-a/modality/IRR/image?max=1600"
+    assert observed["onA"]["modalityState"] == "IRR"
+    assert observed["onB"]["imgSrc"] == "/works/work-b/image?max=1600"
+    assert observed["onB"]["modalityState"] is None
+    assert observed["onBFull"]["imgSrc"] == "/works/work-b/image?max=8192"
+    assert observed["onBThumb"]["imgSrc"] == "/works/work-b/image?max=1600"
+
+
+def test_irr_selection_survives_fullres_toggle_on_same_work(tmp_path: Path) -> None:
+    observed = _run_node_scenario(
+        tmp_path,
+        "modality-fullres-same-work",
+        """
+const loadA = openWork("work-a");
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "A", [{ modality: "IRR", label: "IRR" }]),
+});
+await loadA;
+setModality("work-a", "IRR");
+toggleFullRes();
+console.log(JSON.stringify(inspectDetailHtml()));
+""",
+    )
+    snap = observed
+    assert snap["imgSrc"] == "/works/work-a/modality/IRR/image?max=8192"
+    assert snap["modalityState"] == "IRR"
+    assert snap["fullResOn"] is True
+
+
+def test_next_layered_work_starts_on_visible_not_prior_modality(tmp_path: Path) -> None:
+    observed = _run_node_scenario(
+        tmp_path,
+        "modality-layered-c",
+        """
+workQueue = ["work-a", "work-c"];
+const loadA = openWork("work-a");
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "A", [{ modality: "IRR", label: "IRR" }]),
+});
+await loadA;
+setModality("work-a", "IRR");
+
+const loadC = openWork("work-c");
+nextDeferredFor("work-c").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-c", "C", [{ modality: "XR", label: "XR" }]),
+});
+await loadC;
+console.log(JSON.stringify(inspectDetailHtml()));
+""",
+    )
+    snap = observed
+    assert snap["imgSrc"] == "/works/work-c/image?max=1600"
+    assert snap["modalityState"] is None
+
+
+def test_exit_queue_rerender_keeps_modality_bar_and_image_aligned(tmp_path: Path) -> None:
+    observed = _run_node_scenario(
+        tmp_path,
+        "exit-queue-modality",
+        """
+workQueue = ["work-a"];
+currentQueueName = "sample_queue";
+pickerEl.value = "sample_queue";
+
+const loadA = openWork("work-a");
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "A", [{ modality: "IRR", label: "IRR" }]),
+});
+await loadA;
+setModality("work-a", "IRR");
+const beforeExit = inspectDetailHtml();
+
+exitQueue();
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "A", [{ modality: "IRR", label: "IRR" }]),
+});
+await flushMicrotasks();
+const afterExit = inspectDetailHtml();
+
+console.log(JSON.stringify({ beforeExit, afterExit }));
+""",
+    )
+    assert observed["beforeExit"]["imgSrc"] == "/works/work-a/modality/IRR/image?max=1600"
+    assert observed["afterExit"]["imgSrc"] == "/works/work-a/modality/IRR/image?max=1600"
+    assert observed["afterExit"]["modalityState"] == "IRR"
+    assert observed["afterExit"]["activeModality"] == "IRR"

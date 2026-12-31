@@ -121,6 +121,9 @@ Queues are ordered `work_id` lists the detail view walks with **← / →** and 
    when **R** is pressed while `document.fullscreenElement` is set.
 3. **Modality stack** — when sidecars expose conservation modalities, buttons fetch
    `/works/{id}/modality/{IRR|XR|RS|UV}/image` (visible master when none selected).
+   Layer selection resets to **Visible** whenever the displayed work changes (next/prev, queue
+   pick, or hash navigation); resolution toggles and fullscreen entry keep the active layer for
+   the work currently on screen.
 
 **Gigapixel rung (DeepZoom)**
 
