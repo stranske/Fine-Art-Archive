@@ -1441,13 +1441,47 @@ DYNAMIC_QUEUES = {
         "Everything the growth automation acquired on its own",
         "unrated first, then newest — rate them here",
     ),
+    "data-concerns": (
+        "Works flagged with data concerns",
+        "wrong artist, title, date, or file — clear by saving without the concern chip",
+    ),
 }
+
+
+def _chip_label(chip_id: str) -> str:
+    return _CHIP_LABELS.get(chip_id, chip_id)
 
 
 def _dynamic_queue(name: str) -> dict | None:
     if name not in DYNAMIC_QUEUES:
         return None
     label, description = DYNAMIC_QUEUES[name]
+    if name == "data-concerns":
+        concerns = store.open_data_concerns()
+        if concerns is None:
+            return {
+                "name": label,
+                "description": description,
+                "available": False,
+                "unavailable_reason": "ratings log could not be read",
+                "work_ids": [],
+                "reasons_by_work": {},
+            }
+        work_ids: list[str] = []
+        reasons_by_work: dict[str, list[str]] = {}
+        for wid, chips in concerns.items():
+            if store.get_work(wid) is None:
+                continue
+            work_ids.append(wid)
+            reasons_by_work[wid] = [_chip_label(chip) for chip in chips]
+        return {
+            "name": label,
+            "description": description,
+            "available": True,
+            "work_ids": work_ids,
+            "reasons_by_work": reasons_by_work,
+        }
+
     rows = store.acquisitions_since_epoch()
 
     # Unrated first: the whole point is to rate these, and a work already rated
@@ -1496,14 +1530,17 @@ def list_queues() -> dict:
         # it here made this an Optional assignment to a non-Optional variable.
         dyn = _dynamic_queue(key)
         if dyn:
-            out.append(
-                {
-                    "name": dyn["name"],
-                    "key": key,
-                    "description": dyn["description"],
-                    "n_works": len(dyn["work_ids"]),
-                }
-            )
+            available = bool(dyn.get("available", True))
+            entry: dict[str, Any] = {
+                "name": dyn["name"],
+                "key": key,
+                "description": dyn["description"],
+                "n_works": len(dyn["work_ids"]) if available else None,
+                "available": available,
+            }
+            if not available:
+                entry["unavailable_reason"] = dyn.get("unavailable_reason")
+            out.append(entry)
     return {
         "queues": out,
         "queues_invalid_count": len(invalid_queues),
@@ -1524,7 +1561,17 @@ def get_queue(name: str) -> dict:
         if not p.exists():
             raise HTTPException(404, f"no queue named {name!r}")
         q = _load_queue_file(p)
+    if q.get("available") is False:
+        raise HTTPException(
+            503,
+            {
+                "error": "queue_unavailable",
+                "key": name,
+                "message": q.get("unavailable_reason") or "queue source is unavailable",
+            },
+        )
     wids_ordered = q.get("work_ids", [])
+    reasons_by_work = q.get("reasons_by_work")
     # Fetch each work via the store. Preserve queue order.
     works_out = []
     for wid in wids_ordered:
@@ -1535,20 +1582,21 @@ def get_queue(name: str) -> dict:
         # by fetching one matching work via list_works' search index. Simpler:
         # build a minimal row from the sidecar.
         latest = store.latest_rating(wid)
-        works_out.append(
-            {
-                "work_id": wid,
-                "title": w_full.get("title", ""),
-                "artist_name": (w_full.get("artist") or {}).get("name", ""),
-                "artist_wikidata_q": (w_full.get("artist") or {}).get("wikidata_q", ""),
-                "year": w_full.get("year", ""),
-                "n_variants": len((w_full.get("files") or {}).get("variants") or []),
-                "_last_rating": (latest or {}).get("rating"),
-                "_last_quality": (latest or {}).get("quality"),
-                "_last_fit": (latest or {}).get("fit"),
-                "_n_ratings": store.count_ratings_for(wid),
-            }
-        )
+        row: dict[str, Any] = {
+            "work_id": wid,
+            "title": w_full.get("title", ""),
+            "artist_name": (w_full.get("artist") or {}).get("name", ""),
+            "artist_wikidata_q": (w_full.get("artist") or {}).get("wikidata_q", ""),
+            "year": w_full.get("year", ""),
+            "n_variants": len((w_full.get("files") or {}).get("variants") or []),
+            "_last_rating": (latest or {}).get("rating"),
+            "_last_quality": (latest or {}).get("quality"),
+            "_last_fit": (latest or {}).get("fit"),
+            "_n_ratings": store.count_ratings_for(wid),
+        }
+        if isinstance(reasons_by_work, dict):
+            row["reasons"] = list(reasons_by_work.get(wid) or [])
+        works_out.append(row)
     # File-backed queues carry a stem key; dynamic ones carry their own.
     key = name
     return {
@@ -2003,6 +2051,24 @@ def _all_gates() -> list[gates.Gate]:
     return out
 
 
+def _data_concerns_summary() -> dict[str, Any]:
+    queue = _dynamic_queue("data-concerns")
+    assert queue is not None
+    available = bool(queue.get("available", True))
+    return {
+        "queue_key": "data-concerns",
+        "label": queue["name"],
+        "available": available,
+        "count": len(queue["work_ids"]) if available else None,
+        "blocking": False,
+        "note": (
+            None
+            if available
+            else queue.get("unavailable_reason") or "ratings log could not be read"
+        ),
+    }
+
+
 @app.get("/review")
 def review_summary() -> dict:
     """Every gate, with its blocking count beside its drainable count."""
@@ -2027,6 +2093,7 @@ def review_summary() -> dict:
         "decisions_unreadable": [
             s["name"] for s in sources if not s["exists"] or s["records"] is None
         ],
+        "data_concerns": _data_concerns_summary(),
     }
 
 
@@ -3211,6 +3278,9 @@ RATING_TAXONOMY: list[dict] = [
 ]
 
 _VALID_CHIP_IDS = {f"{g['key']}:{c['id']}" for g in RATING_TAXONOMY for c in g["chips"]}
+_CHIP_LABELS: dict[str, str] = {
+    f"{g['key']}:{c['id']}": c["label"] for g in RATING_TAXONOMY for c in g["chips"]
+}
 
 # Kept for backwards compatibility with older single-select reason_codes.
 LEGACY_REASON_CODES = {

@@ -1621,6 +1621,26 @@
         </tr>`;
       }
       html += "</tbody></table>";
+      const dc = d.data_concerns;
+      if (dc) {
+        const dcKeyJs = acqEsc(JSON.stringify(dc.queue_key || "data-concerns"));
+        let dcStatus = "";
+        let dcAction = "";
+        if (!dc.available) {
+          dcStatus = `<span class="pill" title="ratings log could not be read">unavailable</span>`
+            + (dc.note ? ` <span class="sub">— ${acqEsc(dc.note)}</span>` : "");
+        } else if (dc.count > 0) {
+          dcStatus = `<strong>${dc.count}</strong> work${dc.count === 1 ? "" : "s"} flagged`;
+          dcAction = ` <button onclick="openNamedQueue(${dcKeyJs})">Open queue →</button>`;
+        } else {
+          dcStatus = `<strong>0</strong> works flagged`;
+        }
+        html += `<div id="review-data-concerns" style="margin-top:14px;padding:10px 12px;border:1px solid #e7e2d8;border-radius:6px">
+          <strong>${acqEsc(dc.label || "Data concerns")}</strong>
+          <span class="sub">(non-blocking fix queue)</span>:
+          ${dcStatus}${dcAction}
+        </div>`;
+      }
       if (d.unmeasured_gates.length) {
         html += `<p class="sub" style="margin-top:12px">Could not measure:
           <strong>${acqEsc(d.unmeasured_gates.join(", "))}</strong>. That is a defect
@@ -2880,6 +2900,13 @@
         return h;
       };
 
+      const queueRow = (lastListPayload && Array.isArray(lastListPayload.works))
+        ? lastListPayload.works.find(w => w.work_id === wid)
+        : null;
+      const queueReasons = (queueRow && Array.isArray(queueRow.reasons)) ? queueRow.reasons : [];
+      const queueReasonsHtml = queueReasons.length
+        ? `<div class="work-queue-reasons" style="margin-top:6px">${queueReasons.map(r => `<span class="pill queue-reason">${escText(r)}</span>`).join(" ")}</div>`
+        : "";
       const missingSidecar = data._sidecar_status === "missing";
       const missingSidecarPanel = missingSidecar
         ? `<div class="rate-panel">
@@ -2951,6 +2978,7 @@
                    ? `<span class="pill">${data.artist.relation}</span>` : ""}
              </div>
              <div class="sub">${data.year || ""} ${data.medium ? " · " + data.medium : ""} · ${(data.files?.variants || []).length} variants · <span class="qid">${wid}</span></div>
+             ${queueReasonsHtml}
              ${missingSidecarPanel}
 
              <div class="rate-panel">
@@ -3153,8 +3181,10 @@
           // its display name. A computed queue has a readable label and a
           // separate key — sending the label back would 404.
           opt.value = q.key || q.name;
-          opt.textContent = `${q.name} (${q.n_works})`;
-          opt.title = q.description;
+          opt.textContent = q.available === false
+            ? `${q.name} (unavailable)`
+            : `${q.name} (${q.n_works})`;
+          opt.title = q.unavailable_reason || q.description;
           picker.appendChild(opt);
         }
         // Restore the user's last-loaded queue, if any. Skipped silently
@@ -3198,8 +3228,20 @@
       }
       try {
         const r = await fetch(`/queues/${encodeURIComponent(name)}`);
-        if (!r.ok) { toast("queue load failed: " + r.status); return; }
+        if (!r.ok) {
+          let msg = "queue load failed: " + r.status;
+          try {
+            const err = await r.json();
+            if (err && err.detail && err.detail.message) msg = err.detail.message;
+          } catch (_e) {}
+          toast(msg);
+          return;
+        }
         const d = await r.json();
+        const opt = Array.from(picker.options).find(o => o.value === name);
+        if (opt && d.name != null && d.total != null) {
+          opt.textContent = `${d.name} (${d.total})`;
+        }
         // Reuse the existing list renderer by feeding it a synthetic
         // /works-shaped response.
         renderListPayload(d);
@@ -3208,6 +3250,37 @@
           setTimeout(() => openWork(d.works[0].work_id), 200);
         }
         toast(`loaded queue "${name}" · ${d.total} works`);
+      } catch (e) {
+        toast("queue load error: " + e.message);
+      }
+    }
+
+    async function openNamedQueue(key) {
+      const picker = document.getElementById("queue-picker");
+      if (picker) {
+        let opt = Array.from(picker.options).find(o => o.value === key);
+        if (!opt) {
+          opt = document.createElement("option");
+          opt.value = key;
+          opt.textContent = key;
+          picker.appendChild(opt);
+        }
+        picker.value = key;
+        closeDetail();
+        await loadQueueFromPicker();
+        return;
+      }
+      currentQueueName = key;
+      try { localStorage.setItem(LS_KEY_QUEUE, key); } catch (e) {}
+      closeDetail();
+      try {
+        const r = await fetch(`/queues/${encodeURIComponent(key)}`);
+        if (!r.ok) { toast("queue load failed: " + r.status); return; }
+        const d = await r.json();
+        renderListPayload(d);
+        if (d.works && d.works.length > 0) {
+          setTimeout(() => openWork(d.works[0].work_id), 200);
+        }
       } catch (e) {
         toast("queue load error: " + e.message);
       }
@@ -3676,6 +3749,9 @@
           const dot = (dossierSet && dossierSet.has(wid))
             ? `<span class="dossier-dot" title="has dossier">◆</span>` : "";
           const rc = ratingCell(w);
+          const reasonsHtml = (Array.isArray(w.reasons) && w.reasons.length)
+            ? `<div class="card-reasons">${w.reasons.map(r => `<span class="pill queue-reason">${acqEsc(r)}</span>`).join(" ")}</div>`
+            : "";
           html += `<figure class="card" data-wid="${wid}" onclick="openWork('${safeWid}')" title="${(w.title || "").replace(/"/g, "&quot;")}">
             <div class="card-thumb">
               <img loading="lazy" src="/works/${encodeURIComponent(wid)}/image?max=400"
@@ -3686,6 +3762,7 @@
             <figcaption>
               <div class="card-title">${w.title || "(untitled)"}</div>
               <div class="card-artist sub">${w.artist_name || ""}${w.year ? " · " + w.year : ""}</div>
+              ${reasonsHtml}
             </figcaption>
           </figure>`;
         }
@@ -3694,18 +3771,23 @@
         return;
       }
 
+      const hasReasons = d.works.some(w => Array.isArray(w.reasons) && w.reasons.length > 0);
       let html = head + `<table><thead><tr>
-                    <th>Title</th><th>Artist</th><th>Year</th><th>Variants</th><th>Rating</th>
+                    <th>Title</th><th>Artist</th><th>Year</th><th>Variants</th>${hasReasons ? "<th>Reasons</th>" : ""}<th>Rating</th>
                   </tr></thead><tbody>`;
       for (const w of d.works) {
         const wid = w.work_id;
         const safeWid = wid.replace(/'/g, "\\'");
+        const reasonsHtml = (Array.isArray(w.reasons) && w.reasons.length)
+          ? w.reasons.map(r => `<span class="pill queue-reason">${acqEsc(r)}</span>`).join(" ")
+          : "";
         html += `<tr data-wid="${wid}" onclick="openWork('${safeWid}')">
           <td>${w.title || ""}</td>
           <td>${w.artist_name || ""}
             ${w.artist_wikidata_q ? `<span class="qid">${w.artist_wikidata_q}</span>` : ""}</td>
           <td>${w.year || ""}</td>
           <td>${w.n_variants || 0}</td>
+          ${hasReasons ? `<td class="reasons-cell">${reasonsHtml}</td>` : ""}
           <td class="rating-cell">${ratingCell(w)}</td>
         </tr>`;
       }
