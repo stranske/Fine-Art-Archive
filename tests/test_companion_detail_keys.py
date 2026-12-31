@@ -1051,7 +1051,7 @@ await openDeepZoom("work-a", "Painting A");
 dispatchKey("ArrowRight");
 dispatchKey("q");
 dispatchKey("9");
-dispatchKey("Enter");
+const enterEvent = dispatchKey("Enter", {tagName: "BUTTON"});
 await flushMicrotasks();
 
 console.log(JSON.stringify({
@@ -1062,11 +1062,13 @@ console.log(JSON.stringify({
   currentQuality,
   currentFit,
   overlayOpen: !!document.getElementById("osd-overlay"),
+  enterDefaultPrevented: enterEvent.defaultPrevented,
 }));
 """,
     )
 
     assert observed["overlayOpen"] is True
+    assert observed["enterDefaultPrevented"] is True
     assert observed["ratingPosts"] == []
     assert observed["workRequests"] == ["work-a"]
     assert observed["queueIndex"] == 0
