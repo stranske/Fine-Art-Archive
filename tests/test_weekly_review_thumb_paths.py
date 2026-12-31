@@ -727,6 +727,30 @@ def _build_and_render_grant_case(
             "standing",
             id="incidental-promoted-master-only",
         ),
+        pytest.param(
+            "do not promote acquisitions",
+            "write-new to Art/works",
+            "standing",
+            id="do-not-promote",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "is forbidden to promote write-new to Art/works",
+            "standing",
+            id="forbidden-to-promote",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "write-new to Art/works; write-new to quarantine",
+            "standing",
+            id="conflicting-destinations",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "to Art/works",
+            "standing",
+            id="destination-only",
+        ),
     ],
 )
 def test_grant_denial_rows_leave_ungranted_and_render_both_decisions(

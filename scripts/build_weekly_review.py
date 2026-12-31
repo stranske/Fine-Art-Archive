@@ -146,6 +146,8 @@ def grant_authority_from_permissions(text: str) -> dict[str, Any]:
         )
         prohibit_promote = bool(
             re.search(r"\b(?:must|may)\s+not\s+(?:\w+\s+)*promot", combined_lower)
+            or re.search(r"\bdo\s+not\s+(?:\w+\s+)*promot", combined_lower)
+            or re.search(r"\b(?:is\s+)?forbidden\s+to\s+(?:\w+\s+)*promot", combined_lower)
         )
         prohibit_write_new = bool(re.search(r"\b(?:must|may)\s+not\s+write-new", operation_lower))
         prohibit_never_to_works = bool(
@@ -158,19 +160,21 @@ def grant_authority_from_permissions(text: str) -> dict[str, Any]:
             re.search(r"\b(?:previously|already)\s+promoted\b", combined_lower)
             or re.search(r"\bpromoted\s+master\b", combined_lower)
         )
-        affirmative_promote = (
-            bool(re.search(r"\bpromot", combined_lower)) and not descriptive_promotion
-        )
         write_new_to_works = (
             "write-new" in operation_lower and works_target and not prohibit_write_new
         )
-        destination_move = (
-            direct_destination
-            and "restore" not in operation_lower
-            and not prohibit_never_to_works
-            and not prohibit_write_new
+        affirm_quarantine_write = bool(re.search(r"write-new\s+to\s+quarantine", operation_lower))
+        conflicting_destinations = write_new_to_works and affirm_quarantine_write
+        operation_promote = (
+            bool(re.search(r"\bpromot", operation_lower)) and not descriptive_promotion
         )
-        permitted = affirmative_promote or write_new_to_works or destination_move
+        explicit_works_action = write_new_to_works or (
+            operation_promote
+            and works_target
+            and direct_destination
+            and "restore" not in operation_lower
+        )
+        permitted = explicit_works_action and not conflicting_destinations
         if not permitted:
             continue
         promotion.add(grant)
