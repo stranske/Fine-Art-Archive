@@ -664,6 +664,8 @@ def _grant_review_fixture(
     permissions = workspace / "permissions.md"
     operations = workspace / "operations.log"
     monkeypatch.setenv("FAA_WORKSPACE", str(workspace))
+    monkeypatch.delenv("FAA_FRONTIER_JSON", raising=False)
+    monkeypatch.delenv("FAA_STAGING_ROOT", raising=False)
     monkeypatch.setattr(builder, "REPORTS", reports)
     monkeypatch.setattr(renderer, "REPORTS", reports)
     return builder, renderer, works, permissions, operations
@@ -715,9 +717,15 @@ def _build_and_render_grant_case(
         pytest.param("acquisitions", "copy never to Art/works", "standing", id="never-to-works"),
         pytest.param(
             "quarantine",
-            "move previously promoted master to quarantine",
+            "move previously promoted work to quarantine",
             "standing",
-            id="incidental-promoted-master",
+            id="incidental-previously-promoted",
+        ),
+        pytest.param(
+            "quarantine",
+            "move promoted master to quarantine",
+            "standing",
+            id="incidental-promoted-master-only",
         ),
     ],
 )
@@ -767,6 +775,22 @@ def test_grant_denial_rows_leave_ungranted_and_render_both_decisions(
             [],
             True,
             id="one-time-affirmative-grant",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "write-new to Art/works; must not overwrite existing files",
+            "standing",
+            ["G55"],
+            False,
+            id="standing-write-new-with-overwrite-prohibition",
+        ),
+        pytest.param(
+            "promote acquisitions",
+            "write-new to Art/works; never to quarantine",
+            "standing",
+            ["G55"],
+            False,
+            id="standing-write-new-never-to-quarantine",
         ),
     ],
 )

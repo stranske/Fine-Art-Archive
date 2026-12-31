@@ -144,17 +144,14 @@ def grant_authority_from_permissions(text: str) -> dict[str, Any]:
         direct_destination = bool(
             re.search(r"(?:→|->|\bto\b)\s*Art/works(?:/|\b)", operation_plain)
         )
-        explicit_prohibition = bool(
-            (
-                re.search(r"\b(?:must|may)\s+not\b", combined_lower)
-                and re.search(r"\bpromot", combined_lower)
-            )
-            or (
-                re.search(r"\b(?:must|may)\s+not\b", operation_lower)
-                and "write-new" in operation_lower
-            )
-            or (re.search(r"\bnever\s+to\b", operation_lower) and works_target)
+        prohibit_promote = bool(
+            re.search(r"\b(?:must|may)\s+not\s+(?:\w+\s+)*promot", combined_lower)
         )
+        prohibit_write_new = bool(re.search(r"\b(?:must|may)\s+not\s+write-new", operation_lower))
+        prohibit_never_to_works = bool(
+            re.search(r"\bnever\s+to\s+art/works(?:/|\b)", operation_lower)
+        )
+        explicit_prohibition = prohibit_promote or prohibit_write_new or prohibit_never_to_works
         if explicit_prohibition:
             continue
         descriptive_promotion = bool(
@@ -165,15 +162,13 @@ def grant_authority_from_permissions(text: str) -> dict[str, Any]:
             bool(re.search(r"\bpromot", combined_lower)) and not descriptive_promotion
         )
         write_new_to_works = (
-            "write-new" in operation_lower
-            and works_target
-            and not re.search(r"\b(?:must|may)\s+not\b", operation_lower)
+            "write-new" in operation_lower and works_target and not prohibit_write_new
         )
         destination_move = (
             direct_destination
             and "restore" not in operation_lower
-            and not re.search(r"\bnever\s+to\b", operation_lower)
-            and not re.search(r"\b(?:must|may)\s+not\b", operation_lower)
+            and not prohibit_never_to_works
+            and not prohibit_write_new
         )
         permitted = affirmative_promote or write_new_to_works or destination_move
         if not permitted:
