@@ -12,8 +12,8 @@ not authorization to add scaffolding.
   gamut-fit verdict selects a deliberate color, grayscale, or duotone strategy.
 - **A15 — quality × diversity exhibition selection.** Implemented through
   [#549](https://github.com/stranske/Fine-Art-Archive/issues/549). In the
-  companion, preference quality is derived from recorded ratings (the delivered
-  Rocchio and Bradley-Terry surfaces) and visual diversity from deterministic
+  companion, server-owned playlist quality comes directly from recorded
+  per-work quality ratings and visual diversity from deterministic
   local-master pixel descriptors. Preview requests may supply either map for
   that request only; saved feeds and exports always re-derive server-owned
   evidence and never persist preview overrides.
