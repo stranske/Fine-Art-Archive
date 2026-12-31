@@ -40,7 +40,14 @@ from pydantic import BaseModel, Field, ValidationError
 from fine_art_archive.preference.bradley_terry import fit, next_pair, recommended_comparisons
 
 from . import gates, store
-from .config import DEFAULT_ART_WORKS_ROOT, REPO_ROOT, env_path
+from .config import (
+    DEFAULT_ART_WORKS_ROOT,
+    LEGACY_CHECKOUT_PREFERENCE_COMPARISONS,
+    LEGACY_CHECKOUT_RATINGS_LOG,
+    REPO_ROOT,
+    env_path,
+    preference_comparisons_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +66,9 @@ VARIANT_UPGRADE_DECISIONS = env_path(
 VARIANT_UPGRADE_CSV = env_path(
     "FAA_VARIANT_UPGRADE_CSV", REPO_ROOT / "variant_upgrade_candidates.csv"
 )
-PREFERENCE_COMPARISONS = env_path(
-    "FAA_PREFERENCE_COMPARISONS", REPO_ROOT / "data" / "preference_comparisons.jsonl"
-)
+PREFERENCE_COMPARISONS = preference_comparisons_path()
+LEGACY_PREFERENCE_COMPARISONS = LEGACY_CHECKOUT_PREFERENCE_COMPARISONS
+LEGACY_RATINGS_LOG = LEGACY_CHECKOUT_RATINGS_LOG
 
 # Canonical archive root where promoted masters live: Art/works/<wid>/master.<ext>
 ART_WORKS_ROOT = env_path("FAA_ART_WORKS_ROOT", DEFAULT_ART_WORKS_ROOT)
@@ -293,6 +300,98 @@ def _count_work_dirs(root: Path) -> int | None:
     return None if ids is None else len(ids)
 
 
+def _count_nonempty_lines(path: Path) -> int | None:
+    """Count non-blank lines in a UTF-8 history file, or None if unreadable."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            return sum(1 for line in handle if line.strip())
+    except (OSError, UnicodeError):
+        return None
+
+
+def _competing_history_conflict(
+    *,
+    name: str,
+    active_path: Path,
+    legacy_path: Path,
+    env_var: str,
+) -> dict[str, Any] | None:
+    """Surface a competing checkout history file without dropping or double-counting records.
+
+    The resolved active path (explicit env override > FAA_WORKSPACE > DEFAULT_WORKSPACE)
+    always wins as the single read/write source. When a legacy checkout file also exists
+    at a distinct path, it is neither merged into reads (avoiding double-counting) nor
+    deleted or rewritten (preserving every record on disk), and the conflict is surfaced.
+    """
+    if not legacy_path.is_file():
+        return None
+    if legacy_path.resolve(strict=False) == active_path.resolve(strict=False):
+        return None
+    active_exists = active_path.is_file()
+    active_records = _count_nonempty_lines(active_path) if active_exists else 0
+    competing_records = _count_nonempty_lines(legacy_path)
+    return {
+        "name": name,
+        "kind": ("coexisting_checkout_history" if active_exists else "unmigrated_checkout_history"),
+        "winner": "active",
+        "active_path": str(active_path),
+        "active_exists": active_exists,
+        "active_records": active_records,
+        "competing_path": str(legacy_path),
+        "competing_exists": True,
+        "competing_records": competing_records,
+        "env_var": env_var,
+        "message": (
+            f"Competing checkout {name} history at {legacy_path} "
+            f"({competing_records} record(s)) is not being read or modified; "
+            f"active history at {active_path} wins. Reconcile manually or set "
+            f"{env_var} explicitly."
+        ),
+    }
+
+
+def _preference_comparisons_conflict() -> dict[str, Any] | None:
+    return _competing_history_conflict(
+        name="preference_comparisons",
+        active_path=PREFERENCE_COMPARISONS,
+        legacy_path=LEGACY_PREFERENCE_COMPARISONS,
+        env_var="FAA_PREFERENCE_COMPARISONS",
+    )
+
+
+def _ratings_log_conflict() -> dict[str, Any] | None:
+    return _competing_history_conflict(
+        name="ratings_log",
+        active_path=store.RATINGS_LOG,
+        legacy_path=LEGACY_RATINGS_LOG,
+        env_var="FAA_RATINGS_LOG",
+    )
+
+
+def _history_sources() -> list[dict[str, Any]]:
+    """Active rating and preference-comparison history files and whether they exist."""
+    ratings_path = store.RATINGS_LOG
+    comparisons_path = PREFERENCE_COMPARISONS
+    return [
+        {
+            "name": "ratings_log",
+            "path": str(ratings_path),
+            "exists": ratings_path.is_file(),
+            "env_var": "FAA_RATINGS_LOG",
+            "records": _count_nonempty_lines(ratings_path),
+            "conflict": _ratings_log_conflict(),
+        },
+        {
+            "name": "preference_comparisons",
+            "path": str(comparisons_path),
+            "exists": comparisons_path.is_file(),
+            "env_var": "FAA_PREFERENCE_COMPARISONS",
+            "records": _count_nonempty_lines(comparisons_path),
+            "conflict": _preference_comparisons_conflict(),
+        },
+    ]
+
+
 @app.get("/healthz")
 def healthz() -> dict:
     corrupt_line_count = store.ratings_corrupt_line_count()
@@ -351,6 +450,8 @@ def healthz() -> dict:
     # in both cases: if you have made decisions, they are not being read.
     decisions = gates.decisions_sources()
     decisions_missing = [d["name"] for d in decisions if not d["exists"] or d["records"] is None]
+    history_sources = _history_sources()
+    history_conflicts = [h["conflict"] for h in history_sources if h["conflict"] is not None]
     return {
         "ok": (corrupt_line_count == 0 and queues_invalid_count == 0 and drift_is_healthy),
         "decisions_sources": decisions,
@@ -361,6 +462,12 @@ def healthz() -> dict:
             else "verify FAA_ARTIST_ALLOWLIST / FAA_WORK_DECISIONS, then recover the "
             "expected decision files before relying on filtered review counts"
         ),
+        "history_sources": history_sources,
+        "history_conflicts": history_conflicts,
+        "ratings_log_path": str(store.RATINGS_LOG),
+        "ratings_log_exists": store.RATINGS_LOG.is_file(),
+        "preference_comparisons_path": str(PREFERENCE_COMPARISONS),
+        "preference_comparisons_exists": PREFERENCE_COMPARISONS.is_file(),
         "manifest_loaded": manifest_loaded,
         "manifest_remedy": None if drift_is_healthy else MANIFEST_REBUILD_COMMAND,
         "sidecar_works": sidecar_works,
@@ -1570,6 +1677,9 @@ def _append_acquisition_review_event(event: dict) -> None:
 
 
 def _load_preference_comparison_pairs() -> list[tuple[str, str]]:
+    conflict = _preference_comparisons_conflict()
+    if conflict is not None:
+        logger.warning("%s", conflict["message"])
     if not PREFERENCE_COMPARISONS.is_file():
         return []
     pairs: list[tuple[str, str]] = []
@@ -1648,6 +1758,7 @@ def preference_comparisons_next(
 ) -> dict:
     candidates = _preference_candidate_ids(work_id)
     candidate_set = set(candidates)
+    conflict = _preference_comparisons_conflict()
     scoped = _scoped_preference_pairs(candidate_set, _load_preference_comparison_pairs())
     bt = fit(scoped)
     pair = next_pair(candidates, scoped, bt.strengths)
@@ -1655,6 +1766,7 @@ def preference_comparisons_next(
         "pair": list(pair) if pair else None,
         "comparisons_done": len(scoped),
         "recommended": recommended_comparisons(len(candidates)),
+        "conflict": conflict,
     }
 
 
@@ -1682,6 +1794,7 @@ def preference_comparisons_summary(
 ) -> dict:
     candidates = _preference_candidate_ids(work_id)
     candidate_set = set(candidates)
+    conflict = _preference_comparisons_conflict()
     scoped = _scoped_preference_pairs(candidate_set, _load_preference_comparison_pairs())
     bt = fit(scoped)
     strength_by_id = dict(bt.strengths)
@@ -1696,13 +1809,15 @@ def preference_comparisons_summary(
     total_components = len(bt.components) + len(unlinked)
     comparable = len(candidates) <= 1 or total_components <= 1
     notes = list(bt.notes)
+    if conflict is not None:
+        notes.append(conflict["message"])
     if not comparable and unlinked:
         notes.append(
             f"unlinked works have no comparisons yet ({', '.join(unlinked)}) — "
             f"the candidate set has {total_components} disconnected components "
             "and cannot be ranked on one scale yet"
         )
-    return {"ranking": ranking, "comparable": comparable, "notes": notes}
+    return {"ranking": ranking, "comparable": comparable, "notes": notes, "conflict": conflict}
 
 
 # --------------------------------------------------------------------------

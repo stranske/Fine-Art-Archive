@@ -34,7 +34,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import os
 import random
 import re
 import sys
@@ -45,18 +44,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "src"))
 
 from _paths import default_works_dir  # noqa: E402
 
+from fine_art_archive.api.config import ratings_log_path, workspace_dir  # noqa: E402
+
 # Operational data root (the Cowork workspace). Overridable so the committed
 # script isn't pinned to one machine's absolute path.
-ROOT = Path(
-    os.environ.get(
-        "FAA_WORKSPACE", "/Users/teacher/Library/CloudStorage/Dropbox/Pictures/Claude Project"
-    )
-)
+ROOT = workspace_dir()
 STAGING = default_works_dir()
-RATINGS_LOG = ROOT / "data" / "ratings_log.jsonl"
+RATINGS_LOG = ratings_log_path()
 PREVIEW_CSV = ROOT / "subject_tags_v1_preview.csv"
 TAG_METHOD_VERSION = "v1.0"
 

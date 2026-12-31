@@ -18,7 +18,7 @@ from typing import Any
 from fine_art_archive.identity import build_alias_table, resolve_artist
 from fine_art_archive.identity.artist_qid import artist_qid
 
-from .config import DEFAULT_ART_WORKS_ROOT, REPO_ROOT, env_path
+from .config import DEFAULT_ART_WORKS_ROOT, REPO_ROOT, env_path, ratings_log_path
 
 
 def _works_dir() -> Path:
@@ -43,7 +43,7 @@ def _works_dir() -> Path:
 
 WORKS = _works_dir()
 MANIFEST_CSV = env_path("FAA_MANIFEST_CSV", REPO_ROOT / "manifest.csv")
-RATINGS_LOG = env_path("FAA_RATINGS_LOG", REPO_ROOT / "data" / "ratings_log.jsonl")
+RATINGS_LOG = ratings_log_path()
 _WORK_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _QID_RE = re.compile(r"^Q[0-9]+$")
 _FileSignature = tuple[int, int]
@@ -728,7 +728,7 @@ def _load_ratings() -> list[dict]:
     events: list[dict] = []
     corrupt_lines = 0
     try:
-        with open(RATINGS_LOG) as f:
+        with open(RATINGS_LOG, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
