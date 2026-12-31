@@ -20,6 +20,10 @@ def _extract_detail_runtime() -> str:
         ("    // ----- state -----", "    // ----- subject reviewer panel -----"),
         ("    // ----- queue navigation -----", "    // ----- viewport tier detection -----"),
         (
+            "    // ----- DeepZoom gigapixel viewer (OpenSeadragon) -----",
+            "    // ----- chip toggle -----",
+        ),
+        (
             "    // Fetch + render the full per-work rating history into the detail view.",
             "    // ----- URL hash handling: #wid=<id> opens that work on load -----",
         ),
@@ -65,6 +69,10 @@ const ratingPosts = [];
 const workRequests = [];
 const pendingWorkFetches = new Map(); // wid -> [{resolve, reject, url}]
 const keydownListeners = [];
+const bodyChildren = [];
+let dzEscRegistrations = 0;
+let osdDestroyCount = 0;
+let osdOpenCount = 0;
 
 const toolbarState = {
   posEl: { textContent: "" },
@@ -103,21 +111,68 @@ const notesEl = { value: "" };
 const surfaceEl = { value: "companion-app" };
 const fullresToggleEl = { textContent: "Full-res" };
 
+function makeOverlayEl() {
+  const el = {
+    id: "",
+    _html: "",
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = String(v); },
+    querySelector(sel) {
+      if (sel === ".osd-title") {
+        return {
+          _text: "",
+          get textContent() { return this._text; },
+          set textContent(v) { this._text = v; },
+        };
+      }
+      return null;
+    },
+    querySelectorAll: () => [],
+    remove() {
+      const idx = bodyChildren.findIndex((node) => node === el);
+      if (idx >= 0) bodyChildren.splice(idx, 1);
+    },
+  };
+  return el;
+}
+
+const osdCanvasEl = { id: "osd-canvas" };
+const elementById = {
+  detail: detailEl,
+  toast: toastEl,
+  "queue-picker": pickerEl,
+  "rating-history": ratingHistoryEl,
+  rate_notes: notesEl,
+  surface_select: surfaceEl,
+  "fullres-toggle": fullresToggleEl,
+  "osd-canvas": osdCanvasEl,
+};
+
 const document = {
-  body: { classList: bodyClassList },
+  body: {
+    classList: bodyClassList,
+    appendChild(el) { bodyChildren.push(el); },
+  },
   fullscreenElement: null,
   exitFullscreen: async () => {},
+  createElement: (_tag) => makeOverlayEl(),
   addEventListener: (type, fn) => {
-    if (type === "keydown") keydownListeners.push(fn);
+    if (type === "keydown") {
+      keydownListeners.push(fn);
+      if (fn.name === "_dzEsc") dzEscRegistrations += 1;
+    }
+  },
+  removeEventListener: (type, fn) => {
+    if (type === "keydown" && fn.name === "_dzEsc") {
+      const idx = keydownListeners.indexOf(fn);
+      if (idx >= 0) keydownListeners.splice(idx, 1);
+    }
   },
   getElementById: (id) => {
-    if (id === "detail") return detailEl;
-    if (id === "toast") return toastEl;
-    if (id === "queue-picker") return pickerEl;
-    if (id === "rating-history") return ratingHistoryEl;
-    if (id === "rate_notes") return notesEl;
-    if (id === "surface_select") return surfaceEl;
-    if (id === "fullres-toggle") return fullresToggleEl;
+    if (id === "osd-overlay") {
+      return bodyChildren.find((el) => el.id === "osd-overlay") || null;
+    }
+    if (elementById[id]) return elementById[id];
     return null;
   },
   querySelector: (sel) => {
@@ -130,6 +185,13 @@ const document = {
 };
 
 const window = { scrollTo: () => {} };
+global.OpenSeadragon = () => {
+  osdOpenCount += 1;
+  return {
+    destroy() { osdDestroyCount += 1; },
+    open() {},
+  };
+};
 const history = { replaceState: (_s, _t, url) => { historyUrls.push(url); } };
 const location = { pathname: "/", hash: "" };
 const storageMap = new Map();
@@ -163,14 +225,19 @@ global.setTimeout = (fn, ms) => {
   return realSetTimeout(fn, 0);
 };
 
-function makeWorkPayload(wid, title) {
+function makeWorkPayload(wid, title, opts = {}) {
   return {
     work_id: wid,
     title: title || ("Title for " + wid),
     artist: { name: "Artist " + wid },
     year: "1650",
     files: { master: { dimensions_px: [1200, 900], size_bytes: 500000 }, variants: [] },
+    deepzoom: opts.deepzoom,
   };
+}
+
+function dzEscListenerCount() {
+  return keydownListeners.filter((fn) => fn.name === "_dzEsc").length;
 }
 
 function nextDeferredFor(wid) {
@@ -242,6 +309,18 @@ const fetch = (url, options = {}) => {
       ok: true,
       status: 200,
       json: async () => ({ ratings: [] }),
+    });
+  }
+  const dzMatch = url.match(/^\/works\/([^/]+)\/deepzoom$/);
+  if (dzMatch) {
+    const wid = decodeURIComponent(dzMatch[1]);
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        layers: [{ layer: "VIS", label: "Visible", width: 12000, height: 9000 }],
+        work_id: wid,
+      }),
     });
   }
   const workMatch = url.match(/^\/works\/([^/?]+)$/);
@@ -632,3 +711,164 @@ console.log(JSON.stringify({
     assert len(observed["ratingPosts"]) == 1
     assert observed["ratingPosts"][0]["url"] == "/works/work-b/rate"
     assert observed["ratingPosts"][0]["body"]["quality"] == 9
+
+
+def test_deepzoom_escape_keeps_detail_queue_and_draft(tmp_path: Path) -> None:
+    """One Escape closes only the gigapixel overlay; the second Escape closes detail."""
+    observed = _run_node_scenario(
+        tmp_path,
+        "dz-escape",
+        """
+workQueue = ["work-a", "work-b"];
+const loadA = openWork("work-a");
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "Painting A"),
+});
+await loadA;
+
+const loadB = openWork("work-b");
+nextDeferredFor("work-b").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-b", "Painting B", {
+    deepzoom: { layers: [{ layer: "VIS", width: 12000, height: 9000 }] },
+  }),
+});
+await loadB;
+
+dispatchKey("q");
+dispatchKey("8");
+dispatchKey("f");
+dispatchKey("6");
+
+await openDeepZoom("work-b", "Painting B");
+const withOverlay = {
+  overlay: !!document.getElementById("osd-overlay"),
+  dzEscListeners: dzEscListenerCount(),
+  ...inspectDetailHtml(),
+  currentQuality,
+  currentFit,
+};
+
+dispatchKey("Escape");
+const afterFirstEsc = {
+  overlay: !!document.getElementById("osd-overlay"),
+  dzEscListeners: dzEscListenerCount(),
+  osdDestroyCount,
+  ...inspectDetailHtml(),
+  currentQuality,
+  currentFit,
+  ratingPosts: ratingPosts.slice(),
+};
+
+dispatchKey("Escape");
+const afterSecondEsc = inspectDetailHtml();
+
+console.log(JSON.stringify({ withOverlay, afterFirstEsc, afterSecondEsc, osdDestroyCount }));
+""",
+    )
+
+    with_overlay = observed["withOverlay"]
+    assert with_overlay["overlay"] is True
+    assert with_overlay["dzEscListeners"] == 1
+    assert with_overlay["queueIndex"] == 1
+    assert with_overlay["currentWorkId"] == "work-b"
+    assert with_overlay["currentQuality"] == 8
+    assert with_overlay["currentFit"] == 6
+
+    first = observed["afterFirstEsc"]
+    assert first["overlay"] is False
+    assert first["dzEscListeners"] == 0
+    assert first["osdDestroyCount"] == 1
+    assert first["detailMode"] is True
+    assert first["detailOpen"] is True
+    assert first["queueIndex"] == 1
+    assert first["currentWorkId"] == "work-b"
+    assert first["currentQuality"] == 8
+    assert first["currentFit"] == 6
+    assert first["ratingPosts"] == []
+
+    second = observed["afterSecondEsc"]
+    assert second["detailMode"] is False
+    assert second["currentWorkId"] is None
+    assert second["queueIndex"] == -1
+
+
+def test_deepzoom_reopen_does_not_accumulate_escape_callbacks(tmp_path: Path) -> None:
+    """Repeated Deep Zoom open/close leaves a single _dzEsc listener while open."""
+    observed = _run_node_scenario(
+        tmp_path,
+        "dz-reopen",
+        """
+workQueue = ["work-a"];
+const loadA = openWork("work-a");
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "Painting A"),
+});
+await loadA;
+
+for (let i = 0; i < 3; i++) {
+  await openDeepZoom("work-a", "Painting A");
+  if (dzEscListenerCount() !== 1) {
+    throw new Error("expected one _dzEsc listener while open, got " + dzEscListenerCount());
+  }
+  closeDeepZoom();
+  if (dzEscListenerCount() !== 0) {
+    throw new Error("expected zero _dzEsc listeners after close, got " + dzEscListenerCount());
+  }
+}
+
+console.log(JSON.stringify({
+  dzEscRegistrations,
+  osdDestroyCount,
+  osdOpenCount,
+}));
+""",
+    )
+
+    assert observed["dzEscRegistrations"] == 3
+    assert observed["osdDestroyCount"] == 3
+    assert observed["osdOpenCount"] == 3
+
+
+def test_detail_shortcuts_ignored_while_deepzoom_overlay_open(tmp_path: Path) -> None:
+    """Queue and rating keys must not fire under the gigapixel overlay."""
+    observed = _run_node_scenario(
+        tmp_path,
+        "dz-blocks-shortcuts",
+        """
+workQueue = ["work-a", "work-b"];
+const loadA = openWork("work-a");
+nextDeferredFor("work-a").resolve({
+  ok: true,
+  status: 200,
+  json: async () => makeWorkPayload("work-a", "Painting A"),
+});
+await loadA;
+
+await openDeepZoom("work-a", "Painting A");
+dispatchKey("ArrowRight");
+dispatchKey("q");
+dispatchKey("9");
+dispatchKey("Enter");
+await flushMicrotasks();
+
+console.log(JSON.stringify({
+  ratingPosts,
+  workRequests,
+  queueIndex,
+  currentWorkId,
+  overlayOpen: !!document.getElementById("osd-overlay"),
+}));
+""",
+    )
+
+    assert observed["overlayOpen"] is True
+    assert observed["ratingPosts"] == []
+    assert observed["workRequests"] == ["work-a"]
+    assert observed["queueIndex"] == 0
+    assert observed["currentWorkId"] == "work-a"
