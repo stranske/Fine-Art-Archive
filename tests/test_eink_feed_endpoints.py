@@ -889,6 +889,144 @@ def test_preference_diverse_preview_saved_feed_and_exports_agree(
             assert not card.exists(), "dry-run must not write a card"
 
 
+def test_preference_diverse_mixed_pool_one_missing_quality_refuses_without_writes(
+    client, archive, diverse_archive, tmp_path, monkeypatch
+):
+    """One fit-only history row in an otherwise valid pool names recovery and writes nothing."""
+    monkeypatch.setattr(api_main, "EINK_EXPORT_ROOTS", [tmp_path])
+    api_store.RATINGS_LOG.write_text(
+        "\n".join(
+            [
+                json.dumps({"work_id": "aaa1111-red-work", "fit": 9, "quality": 9}),
+                json.dumps({"work_id": "bbb2222-near-red", "fit": 9}),
+                json.dumps({"work_id": "ccc3333-blue-work", "fit": 9, "quality": 7}),
+            ]
+        )
+    )
+    api_main._ratings_cache = None
+    spec = diverse_archive
+    # Seed delivery state that must survive preview/save/export refusal.
+    good_spec = {**diverse_archive, "min_quality": 1}
+    saved = _save(client, spec=good_spec)
+    before_bytes = api_main._playlists.path.read_bytes()
+    good_card = tmp_path / "card-good"
+    good_export = client.post(
+        "/eink/playlist/export",
+        json={"playlist_id": saved["id"], "path": str(good_card), "write": True},
+    )
+    assert good_export.status_code == 200, good_export.text
+    good_manifest = (good_card / "playlist.json").read_bytes()
+
+    preview = client.post("/eink/playlist/preview", json={"spec": spec})
+    assert preview.status_code == 400, preview.text
+    detail = preview.json()["detail"]
+    assert "bbb2222-near-red" in detail
+    assert "missing quality evidence" in detail
+    assert "rate the work" in detail
+    assert "min_quality" in detail
+    refused_save = client.post("/eink/playlists", json={"name": "Should not save", "spec": spec})
+    assert refused_save.status_code == 400, refused_save.text
+    assert api_main._playlists.path.read_bytes() == before_bytes
+    bad_card = tmp_path / "card-bad"
+    exported = client.post(
+        "/eink/playlist/export", json={"spec": spec, "path": str(bad_card), "write": True}
+    )
+    assert exported.status_code == 400, exported.text
+    assert not bad_card.exists()
+    assert (good_card / "playlist.json").read_bytes() == good_manifest
+    repeat_good = client.post(
+        "/eink/playlist/export",
+        json={
+            "playlist_id": saved["id"],
+            "path": str(tmp_path / "card-good-repeat"),
+            "write": True,
+        },
+    )
+    assert repeat_good.status_code == 200, repeat_good.text
+    assert (
+        json.loads((tmp_path / "card-good-repeat" / "playlist.json").read_text())["items"]
+        == json.loads(good_manifest.decode())["items"]
+    )
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_preference_diverse_min_quality_filter_agrees_across_delivery_paths(
+    client, archive, diverse_archive, tmp_path, monkeypatch, write
+):
+    """min_quality drops unrated works before evidence derivation; delivery paths match."""
+    monkeypatch.setattr(api_main, "EINK_EXPORT_ROOTS", [tmp_path])
+    api_store.RATINGS_LOG.write_text(
+        "\n".join(
+            [
+                json.dumps({"work_id": "aaa1111-red-work", "fit": 9, "quality": 9}),
+                json.dumps({"work_id": "bbb2222-near-red", "fit": 9}),
+                json.dumps({"work_id": "ccc3333-blue-work", "fit": 9, "quality": 7}),
+            ]
+        )
+    )
+    api_main._ratings_cache = None
+    spec = {**diverse_archive, "min_quality": 1}
+    preview = client.post("/eink/playlist/preview", json={"spec": spec})
+    assert preview.status_code == 200, preview.text
+    selected = preview.json()["work_ids"]
+    assert selected == ["aaa1111-red-work", "ccc3333-blue-work"]
+    saved = _save(client, spec=spec)
+    assert saved["resolved_count"] == 2
+    manifest = client.get(f"/feed/{saved['id']}/manifest.json")
+    assert manifest.status_code == 200, manifest.text
+    assert [row["work_id"] for row in manifest.json()["items"]] == selected
+    after = ""
+    for expected in selected:
+        nxt = client.get(f"/feed/{saved['id']}/next", params={"after": after})
+        assert nxt.status_code == 200, nxt.text
+        assert nxt.json()["work_id"] == expected
+        after = expected
+    card = tmp_path / "card-minq"
+    exported = client.post(
+        "/eink/playlist/export", json={"spec": spec, "path": str(card), "write": write}
+    )
+    assert exported.status_code == 200, exported.text
+    assert [row["work_id"] for row in exported.json()["render_evidence"]] == selected
+    if write:
+        written = json.loads((card / "playlist.json").read_text())
+        assert [row["work_id"] for row in written["items"]] == selected
+    else:
+        assert not card.exists()
+    saved_export = client.post(
+        "/eink/playlist/export",
+        json={
+            "playlist_id": saved["id"],
+            "path": str(tmp_path / "card-saved-minq"),
+            "write": write,
+        },
+    )
+    assert saved_export.status_code == 200, saved_export.text
+    assert [row["work_id"] for row in saved_export.json()["render_evidence"]] == selected
+
+
+def test_preference_diverse_explicit_preview_evidence_overrides_server_derivation(
+    client, archive, diverse_archive
+):
+    """Explicit preview maps change selection without touching server-owned delivery."""
+    ids = ["aaa1111-red-work", "bbb2222-near-red", "ccc3333-blue-work"]
+    supplied = {
+        "quality_scores": dict(zip(ids, [1, 10, 1], strict=True)),
+        "embeddings": dict(zip(ids, [[1, 0], [1, 0], [0, 1]], strict=True)),
+    }
+    preview = client.post("/eink/playlist/preview", json={"spec": diverse_archive, **supplied})
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["work_ids"][0] == "bbb2222-near-red"
+    saved = client.post(
+        "/eink/playlists", json={"name": "Server derived", "spec": diverse_archive, **supplied}
+    )
+    assert saved.status_code == 200, saved.text
+    manifest = client.get(f"/feed/{saved.json()['id']}/manifest.json")
+    assert manifest.status_code == 200, manifest.text
+    server_ids = [row["work_id"] for row in manifest.json()["items"]]
+    assert server_ids == ["aaa1111-red-work", "ccc3333-blue-work"]
+    assert server_ids != preview.json()["work_ids"]
+
+
 def test_export_inline_spec_target_dither_fit_without_playlist_id(
     client, archive, tmp_path, monkeypatch
 ):
@@ -1069,7 +1207,12 @@ def test_preference_diverse_invalid_evidence_never_commits(
         },
     )
     assert response.status_code == 400, response.text
-    assert "evidence" in response.json()["detail"] or "embedding" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert "evidence" in detail or "embedding" in detail
+    if missing == "quality":
+        assert "missing quality evidence" in detail
+        assert "rate the work" in detail
+        assert "aaa1111-red-work" in detail
     if existing:
         assert api_main._playlists.path.read_bytes() == before
     else:

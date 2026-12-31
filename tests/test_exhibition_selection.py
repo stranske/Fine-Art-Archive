@@ -6,6 +6,7 @@ import pytest
 
 from fine_art_archive.preference.exhibition import (
     EmbeddingDimensionError,
+    MissingEvidenceError,
     NegativeQualityError,
     NonFiniteEvidenceError,
     SubsetSizeError,
@@ -63,3 +64,10 @@ def test_negative_quality_is_named():
 def test_subset_larger_than_candidate_set_is_named():
     with pytest.raises(SubsetSizeError, match="exceeds candidate count"):
         select_quality_diverse(WORK_IDS, QUALITY, EMBEDDINGS, 4)
+
+
+def test_missing_quality_and_embedding_messages_are_distinct():
+    with pytest.raises(MissingEvidenceError, match="near-a: missing quality evidence"):
+        select_quality_diverse(WORK_IDS, {}, EMBEDDINGS, 2)
+    with pytest.raises(MissingEvidenceError, match="near-a: missing embedding evidence"):
+        select_quality_diverse(WORK_IDS, QUALITY, {}, 2)
