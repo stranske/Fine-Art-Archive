@@ -637,6 +637,10 @@
     const RATING_MAX = 10;
 
     let currentWorkId = null;
+    let renderedWorkId = null;   // work currently rendered in #detail
+    let requestedWorkId = null;  // latest work requested via openWork
+    let workLoadSeq = 0;         // monotonic generation counter for openWork/closeDetail
+    let workLoadPending = false; // true while latest openWork fetch is in flight
     let detailOpenedAt = null;   // for dwell tracking (signal, not ground truth)
     let selectedChips = new Set(); // "group:chip" ids
     let ratingTaxonomy = null;   // fetched once on load
@@ -694,6 +698,22 @@
     // logging an event on every axis tap; otherwise a five-star quality pick
     // would emit four discarded events on the way to landing on 5.
     async function submitRating(workId, advance) {
+      if (
+        workLoadPending
+        || !renderedWorkId
+        || requestedWorkId !== renderedWorkId
+        || workId !== renderedWorkId
+      ) {
+        dbg("submitRating.ignored", {
+          workId,
+          renderedWorkId,
+          requestedWorkId,
+          workLoadPending,
+        });
+        return;
+      }
+      const targetWorkId = renderedWorkId;
+      const submitSeq = workLoadSeq;
       if (currentQuality == null && currentFit == null) {
         toast("pick a quality or fit value first");
         return;
@@ -719,7 +739,7 @@
         dwell_seconds: dwell,
         notes
       };
-      const r = await fetch(`/works/${workId}/rate`, {
+      const r = await fetch(`/works/${encodeURIComponent(targetWorkId)}/rate`, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(body),
@@ -730,7 +750,7 @@
       const fStr = currentFit != null ? `F${currentFit}` : "—";
       toast(`saved ${qStr}·${fStr} (${data.total_ratings_for_work}× total${selectedChips.size ? ", "+selectedChips.size+" chips" : ""})`);
       // Refresh just the badge in the list row (don't tear down the table).
-      const row = document.querySelector(`tr[data-wid="${workId}"]`);
+      const row = document.querySelector(`tr[data-wid="${targetWorkId}"]`);
       if (row) {
         const cell = row.querySelector(".rating-cell");
         if (cell) {
@@ -738,9 +758,16 @@
           cell.innerHTML = `<span class="rating-badge two-axis" title="Quality × Fit">${qStr}·${fStr}</span>${n>1?`<span class="sub" style="margin-left:6px">×${n}</span>`:""}`;
         }
       }
-      // If "Save & Next" was used, advance to the next work in the queue.
+      // If "Save & Next" was used, advance to the next work in the queue
+      // only if the user has not already navigated away or closed detail.
+      if (workLoadSeq !== submitSeq || renderedWorkId !== targetWorkId) {
+        return;
+      }
       if (advance && queueIndex >= 0 && queueIndex + 1 < workQueue.length) {
-        setTimeout(() => nextWork(), 250); // brief delay so the user sees the toast
+        setTimeout(() => {
+          if (workLoadSeq !== submitSeq || renderedWorkId !== targetWorkId) return;
+          nextWork();
+        }, 250); // brief delay so the user sees the toast
       } else if (advance) {
         toast("end of queue");
       }
@@ -970,6 +997,18 @@
     }
 
     // ----- queue navigation -----
+    function syncDetailQueueControls() {
+      queueIndex = renderedWorkId ? workQueue.indexOf(renderedWorkId) : -1;
+      const posEl = document.querySelector("#detail .detail-toolbar .pos");
+      if (posEl) {
+        posEl.textContent = (queueIndex >= 0 && workQueue.length > 0)
+            ? `${queueIndex + 1} of ${workQueue.length}` : "—";
+      }
+      const prevBtn = document.querySelector('#detail .detail-toolbar button[data-nav="prev"]');
+      if (prevBtn) prevBtn.disabled = !(queueIndex > 0);
+      const nextBtn = document.querySelector('#detail .detail-toolbar button[data-nav="next"]');
+      if (nextBtn) nextBtn.disabled = !(queueIndex >= 0 && queueIndex + 1 < workQueue.length);
+    }
     function prevWork() {
       if (queueIndex > 0) openWork(workQueue[queueIndex - 1]);
     }
@@ -979,6 +1018,12 @@
       }
     }
     function closeDetail() {
+      // Invalidate any in-flight openWork request so a late response cannot
+      // reopen a dismissed work or overwrite cleared detail state.
+      workLoadSeq += 1;
+      workLoadPending = false;
+      requestedWorkId = null;
+      renderedWorkId = null;
       leaveCompareView();
       // Belt-and-suspenders: if the user exited via Back-to-list while
       // still in fullscreen, drop fullscreen too. Also clear any lingering
@@ -993,6 +1038,10 @@
       document.getElementById("detail").classList.remove("open");
       currentWorkId = null;
       queueIndex = -1;
+      selectedChips = new Set();
+      currentQuality = null;
+      currentFit = null;
+      detailOpenedAt = null;
       history.replaceState(null, "", location.pathname);
     }
 
@@ -2685,12 +2734,17 @@
     async function loadRatingHistory(wid) {
       const el = document.getElementById("rating-history");
       if (!el) return;
+      const loadSeq = workLoadSeq;
       try {
         const r = await fetch("/works/" + encodeURIComponent(wid) + "/ratings");
+        if (loadSeq !== workLoadSeq || renderedWorkId !== wid) return;
         const d = await r.json();
+        if (loadSeq !== workLoadSeq || renderedWorkId !== wid) return;
+        const target = document.getElementById("rating-history");
+        if (!target) return;
         const rows = d.ratings || [];
-        if (!rows.length) { el.textContent = "No ratings yet."; return; }
-        el.innerHTML = rows.map(function(ev) {
+        if (!rows.length) { target.textContent = "No ratings yet."; return; }
+        target.innerHTML = rows.map(function(ev) {
           const q = ev.quality != null ? "Q" + ev.quality : "";
           const f = ev.fit != null ? "F" + ev.fit : "";
           const axes = [q, f].filter(Boolean).join("·")
@@ -2698,37 +2752,66 @@
           return '<div class="sub">' + (ev.ts || "") + " · " + axes
             + (ev.surface ? " · " + ev.surface : "") + "</div>";
         }).join("");
-      } catch (e) { el.textContent = "(rating history unavailable)"; }
+      } catch (e) {
+        if (loadSeq !== workLoadSeq || renderedWorkId !== wid) return;
+        const target = document.getElementById("rating-history");
+        if (target) target.textContent = "(rating history unavailable)";
+      }
     }
 
     // ----- detail view (vanilla fetch — no htmx race) -----
     async function openWork(wid) {
       leaveCompareView();
-      dbg("openWork.start", {wid});
-      currentWorkId = wid;
-      selectedChips = new Set();
-      currentQuality = null;
-      currentFit = null;
-      detailOpenedAt = Date.now();
-      // Update queue index — wid may or may not be in the current queue
-      queueIndex = workQueue.indexOf(wid);
-      // Switch to detail mode (hides list) and update URL hash
-      document.body.classList.add("detail-mode");
-      history.replaceState(null, "", "#wid=" + encodeURIComponent(wid));
+      const loadSeq = ++workLoadSeq;
+      requestedWorkId = wid;
+      workLoadPending = true;
+      dbg("openWork.start", {wid, loadSeq});
       try {
         const r = await fetch(`/works/${encodeURIComponent(wid)}`);
-        if (!r.ok) { toast("load failed: " + r.status); dbg("openWork.http_fail", {status: r.status}); return; }
+        if (loadSeq !== workLoadSeq) {
+          dbg("openWork.stale_discarded", {wid, loadSeq, workLoadSeq});
+          return;
+        }
+        if (!r.ok) {
+          workLoadPending = false;
+          syncDetailQueueControls();
+          toast("load failed: " + r.status);
+          dbg("openWork.http_fail", {wid, status: r.status, loadSeq});
+          return;
+        }
         const data = await r.json();
-        dbg("openWork.loaded", {wid, title: data.title});
+        if (loadSeq !== workLoadSeq) {
+          dbg("openWork.stale_discarded", {wid, loadSeq, workLoadSeq});
+          return;
+        }
+        workLoadPending = false;
+        dbg("openWork.loaded", {wid, title: data.title, loadSeq});
         renderDetail(data);
       } catch (e) {
+        if (loadSeq !== workLoadSeq) {
+          dbg("openWork.stale_error_ignored", {wid, loadSeq, workLoadSeq, error: String(e)});
+          return;
+        }
+        workLoadPending = false;
+        syncDetailQueueControls();
         toast("load error: " + e.message);
-        dbg("openWork.error", {wid, error: String(e)});
+        dbg("openWork.error", {wid, error: String(e), loadSeq});
       }
     }
 
     function renderDetail(data) {
       leaveCompareView();
+      const wid = data.work_id;
+      renderedWorkId = wid;
+      currentWorkId = wid;
+      requestedWorkId = wid;
+      workLoadPending = false;
+      detailOpenedAt = Date.now();
+      queueIndex = workQueue.indexOf(wid);
+      // Switch to detail mode (hides list) and update URL hash once the
+      // requested work is actually ready to render.
+      document.body.classList.add("detail-mode");
+      history.replaceState(null, "", "#wid=" + encodeURIComponent(wid));
       const last = data._latest_rating || null;
       // Last values may be on either schema: two-axis (quality+fit) or legacy
       // single-axis (rating). Show whatever was recorded.
@@ -2797,7 +2880,6 @@
         return h;
       };
 
-      const wid = data.work_id;
       const missingSidecar = data._sidecar_status === "missing";
       const missingSidecarPanel = missingSidecar
         ? `<div class="rate-panel">
@@ -2805,7 +2887,9 @@
              <p class="sub" style="margin:0">${escText(data._sidecar_message || "Metadata is not staged yet for this work.")}</p>
            </div>`
         : "";
-      // Queue position display
+      // Queue position display — derived from the rendered work so a failed
+      // or superseded load cannot desync the label or Prev/Next buttons.
+      queueIndex = workQueue.indexOf(wid);
       const pos = (queueIndex >= 0 && workQueue.length > 0)
           ? `${queueIndex + 1} of ${workQueue.length}` : "—";
       const canPrev = queueIndex > 0;
@@ -2823,8 +2907,8 @@
       det.innerHTML =
         `<div class="detail-toolbar">
            <button onclick="closeDetail()">← Back to list</button>
-           <button onclick="prevWork()" ${canPrev ? "" : "disabled"} title="Prev (←)">← Prev</button>
-           <button onclick="nextWork()" ${canNext ? "" : "disabled"} title="Next (→)">Next →</button>
+           <button data-nav="prev" onclick="prevWork()" ${canPrev ? "" : "disabled"} title="Prev (←)">← Prev</button>
+           <button data-nav="next" onclick="nextWork()" ${canNext ? "" : "disabled"} title="Next (→)">Next →</button>
            <span class="pos">${pos}</span>
            ${queueBadge}
            <div class="spacer"></div>
@@ -2951,7 +3035,7 @@
     let keyPrefix = null;
     let keyPrefixAt = 0;
     document.addEventListener("keydown", (e) => {
-      if (!document.body.classList.contains("detail-mode") || !currentWorkId) return;
+      if (!document.body.classList.contains("detail-mode") || !renderedWorkId) return;
       const tag = (e.target.tagName || "").toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
 
@@ -2998,7 +3082,8 @@
       }
       if (e.key === "Enter") {
         e.preventDefault();
-        submitRating(currentWorkId, !e.shiftKey);  // Enter = save&next, shift+Enter = save only
+        if (workLoadPending || !renderedWorkId || requestedWorkId !== renderedWorkId) return;
+        submitRating(renderedWorkId, !e.shiftKey);  // Enter = save&next, shift+Enter = save only
         return;
       }
       if (e.key === "q" || e.key === "Q") {
@@ -3097,7 +3182,8 @@
       htmx.ajax("GET", "/works?limit=50", "#results");
       toast("exited queue · loaded All works");
       // Re-render the current detail view so the badge disappears.
-      if (currentWorkId) openWork(currentWorkId);
+      const activeWorkId = workLoadPending ? requestedWorkId : (renderedWorkId || currentWorkId);
+      if (activeWorkId) openWork(activeWorkId);
     }
 
     async function loadQueueFromPicker() {
@@ -3576,7 +3662,7 @@
     function renderListPayload(d) {
       lastListPayload = d;
       workQueue = d.works.map(w => w.work_id);
-      if (currentWorkId) queueIndex = workQueue.indexOf(currentWorkId);
+      if (renderedWorkId) syncDetailQueueControls();
       const link = document.getElementById("library-toggle");
       if (link) link.textContent = galleryMode ? "☰ List" : "⊞ Gallery";
       const head = `<div class="sub">${d.total} works · showing ${d.works.length}</div>`;

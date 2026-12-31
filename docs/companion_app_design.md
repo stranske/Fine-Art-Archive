@@ -68,6 +68,12 @@ somewhat objective) and **fit** (how much you want to see it in rotation right n
 
 - List rows show a **Q·F** badge after save; per-work history via GET `/works/{id}/ratings`;
   aggregate feeds via GET `/ratings/recent` and GET `/ratings/summary`.
+- **Rendered-work binding:** only the latest requested work can render or be rated. Stale or
+  out-of-order `GET /works/{id}` responses — and any response arriving after **Back**
+  (`closeDetail`) — are discarded so they cannot overwrite the active work or reopen a dismissed
+  detail view. Both **Save** buttons and keyboard **Enter** / **Shift+Enter** submit only for the
+  currently rendered work and are ignored while a newer requested work is still loading or has
+  failed to load.
 
 **Downstream**
 
@@ -89,7 +95,9 @@ Queues are ordered `work_id` lists the detail view walks with **← / →** and 
 
 **Navigation contract**
 
-- `workQueue` + `queueIndex` track position; advancing at end shows “end of queue”.
+- `workQueue` + `queueIndex` track the currently rendered work's position; advancing at end shows
+  “end of queue”. If a requested work fails to load, `queueIndex`, the toolbar position label, and
+  **Prev** / **Next** stay aligned with the work still rendered.
 - Invalid queue files increment a health signal (`invalid_queue_*`); partial list still serves valid
   entries where the API allows.
 
