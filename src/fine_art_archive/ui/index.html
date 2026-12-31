@@ -3510,10 +3510,30 @@
       if (!hasLimit && sel.value === "preference-diverse") sel.value = "ordered";
       const note = document.getElementById("ek-selnote");
       if (note) {
-        note.textContent = hasLimit
-          ? ""
-          : "preference-diverse needs a Limit — set one to enable it.";
+        const mode = sel.value;
+        if (!hasLimit) {
+          note.textContent = "preference-diverse needs a Limit — set one to enable it.";
+        } else if (mode === "preference-diverse") {
+          note.textContent =
+            "preference-diverse derives quality from your ratings and diversity from "
+            + "local master images; a preview may override either map for one request only.";
+        } else {
+          note.textContent = "";
+        }
       }
+    }
+
+    function einkFormatPreviewError(detail) {
+      const d = String(detail || "");
+      if (/missing quality evidence/.test(d)) {
+        return einkEsc(d)
+          + `<div class="sub" style="margin-top:6px">Rate the work in the archive, or set a minimum quality filter (min_quality) to drop unrated candidates.</div>`;
+      }
+      if (/missing embedding evidence/.test(d)) {
+        return einkEsc(d)
+          + `<div class="sub" style="margin-top:6px">Restore a readable local master for the work, or supply preview-only embeddings for this request.</div>`;
+      }
+      return einkEsc(d);
     }
 
     function einkSpec() {
@@ -3658,7 +3678,7 @@
           body: JSON.stringify({ spec: einkSpec(), target, sample: 24 }),
         });
         d = await r.json();
-        if (!r.ok) { out.innerHTML = `<div class="sub">${einkEsc(d.detail || r.status)}</div>`; return; }
+        if (!r.ok) { out.innerHTML = `<div class="sub">${einkFormatPreviewError(d.detail || r.status)}</div>`; return; }
       } catch (e) { out.innerHTML = `<div class="sub">${einkEsc(e)}</div>`; return; }
       einkLastPreview = d;
 

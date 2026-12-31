@@ -71,8 +71,16 @@ def _validate_inputs(
     vectors: list[np.ndarray] = []
     dimension: int | None = None
     for work_id in work_ids:
-        if work_id not in quality_scores or work_id not in embeddings:
-            raise MissingEvidenceError(f"{work_id}: quality and embedding evidence are required")
+        if work_id not in quality_scores:
+            raise MissingEvidenceError(
+                f"{work_id}: missing quality evidence; rate the work or set min_quality "
+                "to exclude unrated candidates"
+            )
+        if work_id not in embeddings:
+            raise MissingEvidenceError(
+                f"{work_id}: missing embedding evidence; ensure a readable local master "
+                "exists or supply preview-only embeddings"
+            )
         quality = float(quality_scores[work_id])
         if not math.isfinite(quality):
             raise NonFiniteEvidenceError(f"{work_id}: quality must be finite")

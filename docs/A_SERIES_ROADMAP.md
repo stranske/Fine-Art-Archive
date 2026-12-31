@@ -11,9 +11,12 @@ not authorization to add scaffolding.
   [#548](https://github.com/stranske/Fine-Art-Archive/issues/548). The existing
   gamut-fit verdict selects a deliberate color, grayscale, or duotone strategy.
 - **A15 — quality × diversity exhibition selection.** Implemented through
-  [#549](https://github.com/stranske/Fine-Art-Archive/issues/549). Preference
-  quality comes from the delivered Rocchio and Bradley-Terry surfaces; visual
-  diversity comes from caller-supplied archive embeddings.
+  [#549](https://github.com/stranske/Fine-Art-Archive/issues/549). In the
+  companion, preference quality is derived from recorded ratings (the delivered
+  Rocchio and Bradley-Terry surfaces) and visual diversity from deterministic
+  local-master pixel descriptors. Preview requests may supply either map for
+  that request only; saved feeds and exports always re-derive server-owned
+  evidence and never persist preview overrides.
 - **A8 — series-aware curation.** Its missing ordering contract is isolated in
   [#550](https://github.com/stranske/Fine-Art-Archive/issues/550). The issue
   extends existing `stable_identifiers.part_of_q` membership with explicit,
