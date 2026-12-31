@@ -892,7 +892,7 @@ def test_preference_diverse_preview_saved_feed_and_exports_agree(
 def test_preference_diverse_mixed_pool_one_missing_quality_refuses_without_writes(
     client, archive, diverse_archive, tmp_path, monkeypatch
 ):
-    """One unrated-quality work in an otherwise valid pool names recovery and writes nothing."""
+    """One fit-only history row in an otherwise valid pool names recovery and writes nothing."""
     monkeypatch.setattr(api_main, "EINK_EXPORT_ROOTS", [tmp_path])
     api_store.RATINGS_LOG.write_text(
         "\n".join(
@@ -905,22 +905,35 @@ def test_preference_diverse_mixed_pool_one_missing_quality_refuses_without_write
     )
     api_main._ratings_cache = None
     spec = diverse_archive
+    # Seed delivery state that must survive preview/save/export refusal.
+    good_spec = {**diverse_archive, "min_quality": 1}
+    saved = _save(client, spec=good_spec)
+    before_bytes = api_main._playlists.path.read_bytes()
+    good_card = tmp_path / "card-good"
+    good_export = client.post(
+        "/eink/playlist/export",
+        json={"playlist_id": saved["id"], "path": str(good_card), "write": True},
+    )
+    assert good_export.status_code == 200, good_export.text
+    good_manifest = (good_card / "playlist.json").read_bytes()
+
     preview = client.post("/eink/playlist/preview", json={"spec": spec})
     assert preview.status_code == 400, preview.text
     detail = preview.json()["detail"]
     assert "bbb2222-near-red" in detail
     assert "missing quality evidence" in detail
+    assert "rate the work" in detail
     assert "min_quality" in detail
-    assert not api_main._playlists.path.exists()
-    saved = client.post("/eink/playlists", json={"name": "Should not save", "spec": spec})
-    assert saved.status_code == 400, saved.text
-    assert not api_main._playlists.path.exists()
-    card = tmp_path / "card"
+    refused_save = client.post("/eink/playlists", json={"name": "Should not save", "spec": spec})
+    assert refused_save.status_code == 400, refused_save.text
+    assert api_main._playlists.path.read_bytes() == before_bytes
+    bad_card = tmp_path / "card-bad"
     exported = client.post(
-        "/eink/playlist/export", json={"spec": spec, "path": str(card), "write": True}
+        "/eink/playlist/export", json={"spec": spec, "path": str(bad_card), "write": True}
     )
     assert exported.status_code == 400, exported.text
-    assert not card.exists()
+    assert not bad_card.exists()
+    assert (good_card / "playlist.json").read_bytes() == good_manifest
 
 
 @pytest.mark.parametrize("write", [False, True])
@@ -949,6 +962,12 @@ def test_preference_diverse_min_quality_filter_agrees_across_delivery_paths(
     manifest = client.get(f"/feed/{saved['id']}/manifest.json")
     assert manifest.status_code == 200, manifest.text
     assert [row["work_id"] for row in manifest.json()["items"]] == selected
+    after = ""
+    for expected in selected:
+        nxt = client.get(f"/feed/{saved['id']}/next", params={"after": after})
+        assert nxt.status_code == 200, nxt.text
+        assert nxt.json()["work_id"] == expected
+        after = expected
     card = tmp_path / "card-minq"
     exported = client.post(
         "/eink/playlist/export", json={"spec": spec, "path": str(card), "write": write}
@@ -960,6 +979,16 @@ def test_preference_diverse_min_quality_filter_agrees_across_delivery_paths(
         assert [row["work_id"] for row in written["items"]] == selected
     else:
         assert not card.exists()
+    saved_export = client.post(
+        "/eink/playlist/export",
+        json={
+            "playlist_id": saved["id"],
+            "path": str(tmp_path / "card-saved-minq"),
+            "write": write,
+        },
+    )
+    assert saved_export.status_code == 200, saved_export.text
+    assert [row["work_id"] for row in saved_export.json()["render_evidence"]] == selected
 
 
 def test_preference_diverse_explicit_preview_evidence_overrides_server_derivation(
@@ -1169,6 +1198,7 @@ def test_preference_diverse_invalid_evidence_never_commits(
     assert "evidence" in detail or "embedding" in detail
     if missing == "quality":
         assert "missing quality evidence" in detail
+        assert "rate the work" in detail
         assert "aaa1111-red-work" in detail
     if existing:
         assert api_main._playlists.path.read_bytes() == before
