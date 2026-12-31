@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from _paths import default_works_dir  # noqa: E402
 
+from fine_art_archive.api.config import ratings_log_path  # noqa: E402
 from fine_art_archive.eink import (  # noqa: E402
     MOODS,
     PERIODS,
@@ -55,12 +56,7 @@ ART = Path(
         Path.home() / "Library/CloudStorage/Dropbox/Pictures/Art/works",
     )
 ).expanduser()
-RATINGS = Path(
-    os.environ.get(
-        "FAA_RATINGS_LOG",
-        Path.home() / "Library/CloudStorage/Dropbox/Pictures/Claude Project/data/ratings_log.jsonl",
-    )
-).expanduser()
+RATINGS = ratings_log_path()
 
 
 def positive_int(value: str) -> int:

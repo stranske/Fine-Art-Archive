@@ -7,6 +7,7 @@
 # Environment:
 #   FAA_APP_HOST         bind host (default 127.0.0.1)
 #   FAA_APP_PORT         bind port (default 8401)
+#   FAA_WORKSPACE        operational workspace root (default ~/Library/CloudStorage/Dropbox/Pictures/Claude Project)
 #   FAA_ART_WORKS_ROOT   promoted masters root (default ~/Library/CloudStorage/Dropbox/Pictures/Art/works)
 #   FAA_WORKS_DIR        sidecar root (default ~/Library/CloudStorage/Dropbox/Pictures/Art/works)
 #   FAA_STAGING_DIR      RETIRED name for FAA_WORKS_DIR, still honoured. D020 collapsed the
@@ -14,7 +15,12 @@
 #                        so anything still setting this points the app at a tree that no
 #                        longer exists — an empty archive, reported as an empty archive.
 #   FAA_MANIFEST_CSV     flat manifest path (default ./manifest.csv)
-#   FAA_RATINGS_LOG      ratings JSONL path (default ./data/ratings_log.jsonl)
+#   FAA_RATINGS_LOG      ratings JSONL path (default $FAA_WORKSPACE/data/ratings_log.jsonl,
+#                        falling back to ~/Library/CloudStorage/Dropbox/Pictures/Claude Project/data/ratings_log.jsonl)
+#   FAA_PREFERENCE_COMPARISONS
+#                        pairwise preference comparisons JSONL path
+#                        (default $FAA_WORKSPACE/data/pairwise_comparisons.jsonl, falling back
+#                        to ~/Library/CloudStorage/Dropbox/Pictures/Claude Project/data/pairwise_comparisons.jsonl)
 #   FAA_IMAGE_CACHE_DIR  resized image cache (default ./data/image_cache)
 #   FAA_VARIANT_UPGRADE_CSV
 #                        variant-upgrade candidates (default ./variant_upgrade_candidates.csv).

@@ -31,14 +31,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .config import REPO_ROOT, env_path
+from .config import DEFAULT_WORKSPACE, REPO_ROOT, env_path
 
 # The discovery frontier lives in the acquisition workspace, outside this repo.
 # Configurable because the repo and the workspace are separate trees and CI has
 # neither.
-DEFAULT_WORKSPACE = (
-    Path.home() / "Library" / "CloudStorage" / "Dropbox" / "Pictures" / "Claude Project"
-)
 DEFAULT_FRONTIER = DEFAULT_WORKSPACE / "discovery_frontier.json"
 FRONTIER_JSON = env_path("FAA_FRONTIER_JSON", DEFAULT_FRONTIER)
 

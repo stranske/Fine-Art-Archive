@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -50,6 +53,10 @@ def _stage_compare_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     comparisons = tmp_path / "preference_comparisons.jsonl"
     monkeypatch.setattr(store, "WORKS", works_dir)
     monkeypatch.setattr(main, "PREFERENCE_COMPARISONS", comparisons)
+    monkeypatch.setattr(
+        main, "LEGACY_PREFERENCE_COMPARISONS", tmp_path / "legacy_preference_comparisons.jsonl"
+    )
+    monkeypatch.setattr(main, "LEGACY_RATINGS_LOG", tmp_path / "legacy_ratings_log.jsonl")
     main._sidecars_cache = None
     return comparisons
 
@@ -330,3 +337,230 @@ def test_compare_panel_wires_companion_to_preference_routes() -> None:
     assert 'fetch("/preference/comparisons"' in page
     assert "sum.comparable" in page
     assert "cannot be ranked against each other yet" in page
+
+
+def test_coexisting_checkout_and_workspace_histories_surface_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Workspace history wins without merging/double-counting or deleting checkout picks."""
+    ws_comparisons = _stage_compare_tree(tmp_path, monkeypatch)
+    legacy_checkout = tmp_path / "checkout" / "data" / "preference_comparisons.jsonl"
+    legacy_checkout.parent.mkdir(parents=True)
+    monkeypatch.setattr(main, "LEGACY_PREFERENCE_COMPARISONS", legacy_checkout)
+
+    a, b, c, d = FOUR
+    ws_comparisons.write_text(
+        "\n".join(
+            [
+                json.dumps({"ts": "t1", "winner": a, "loser": b}),
+                json.dumps({"ts": "t2", "winner": b, "loser": c}),
+                json.dumps({"ts": "t3", "winner": c, "loser": d}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    legacy_checkout.write_text(
+        "\n".join(
+            [
+                json.dumps({"ts": "t1", "winner": a, "loser": b}),
+                json.dumps({"ts": "t9", "winner": d, "loser": a}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    legacy_before = legacy_checkout.read_bytes()
+
+    client = TestClient(main.app)
+    with caplog.at_level(logging.WARNING, logger="fine_art_archive.api.main"):
+        next_body = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+        summary_body = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+        health_body = client.get("/healthz").json()
+
+    # Workspace wins: only its 3 picks count (never 5 or 4).
+    assert next_body["comparisons_done"] == 3
+    assert [row["work_id"] for row in summary_body["ranking"]] == [a, b, c, d]
+    assert summary_body["comparable"] is True
+
+    conflict = next_body["conflict"]
+    assert conflict is not None
+    assert conflict["kind"] == "coexisting_checkout_history"
+    assert conflict["winner"] == "active"
+    assert conflict["active_path"] == str(ws_comparisons)
+    assert conflict["competing_path"] == str(legacy_checkout)
+    assert conflict["active_records"] == 3
+    assert conflict["competing_records"] == 2
+    assert summary_body["conflict"] == conflict
+    assert any(str(legacy_checkout) in note for note in summary_body["notes"])
+    assert any(
+        str(legacy_checkout) in rec.getMessage() and str(ws_comparisons) in rec.getMessage()
+        for rec in caplog.records
+        if rec.levelno == logging.WARNING
+    )
+    assert conflict in health_body["history_conflicts"]
+
+    # New writes append to the active workspace file; checkout file stays byte-identical.
+    assert _pick(client, a, d) == 200
+    assert len(ws_comparisons.read_text(encoding="utf-8").splitlines()) == 4
+    assert legacy_checkout.read_bytes() == legacy_before
+
+
+def test_unmigrated_checkout_history_is_surfaced_without_silent_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When only the legacy checkout file exists, workspace stays active and conflict is surfaced."""
+    ws_comparisons = _stage_compare_tree(tmp_path, monkeypatch)
+    legacy_checkout = tmp_path / "checkout" / "data" / "preference_comparisons.jsonl"
+    legacy_checkout.parent.mkdir(parents=True)
+    a, b, _c, _d = FOUR
+    legacy_checkout.write_text(
+        json.dumps({"ts": "t1", "winner": a, "loser": b}) + "\n",
+        encoding="utf-8",
+    )
+    legacy_before = legacy_checkout.read_bytes()
+    monkeypatch.setattr(main, "LEGACY_PREFERENCE_COMPARISONS", legacy_checkout)
+
+    client = TestClient(main.app)
+    next_body = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+    summary_body = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+    health_body = client.get("/healthz").json()
+
+    assert not ws_comparisons.exists()
+    assert next_body["comparisons_done"] == 0
+    assert next_body["conflict"] is not None
+    assert next_body["conflict"]["kind"] == "unmigrated_checkout_history"
+    assert next_body["conflict"]["competing_records"] == 1
+    assert summary_body["conflict"] == next_body["conflict"]
+    assert any(str(legacy_checkout) in note for note in summary_body["notes"])
+    assert next_body["conflict"] in health_body["history_conflicts"]
+    assert legacy_checkout.read_bytes() == legacy_before
+
+
+def test_explicit_override_targeting_legacy_checkout_has_no_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pointing PREFERENCE_COMPARISONS directly at the legacy file must not self-conflict."""
+    legacy_checkout = _stage_compare_tree(tmp_path, monkeypatch)
+    a, b, _c, _d = FOUR
+    legacy_checkout.write_text(
+        json.dumps({"ts": "t1", "winner": a, "loser": b}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "LEGACY_PREFERENCE_COMPARISONS", legacy_checkout)
+
+    client = TestClient(main.app)
+    next_body = client.get("/preference/comparisons/next?" + _qs((a, b))).json()
+    health_body = client.get("/healthz").json()
+
+    assert next_body["comparisons_done"] == 1
+    assert next_body["conflict"] is None
+    assert health_body["history_conflicts"] == []
+
+
+def test_fresh_process_workspace_repeated_winner_connectivity_and_restart(tmp_path: Path) -> None:
+    """Fresh process with only FAA_WORKSPACE ranks repeated winner first and persists across restart."""
+    repo_root = Path(__file__).resolve().parents[1]
+    home = tmp_path / "home"
+    works_dir = home / "Library" / "CloudStorage" / "Dropbox" / "Pictures" / "Art" / "works"
+    works_dir.mkdir(parents=True)
+    for wid in FOUR:
+        d_dir = works_dir / wid
+        d_dir.mkdir()
+        (d_dir / "meta.json").write_text(json.dumps(_sidecar(wid)), encoding="utf-8")
+
+    workspace = tmp_path / "workspace"
+    ws_data = workspace / "data"
+    ws_data.mkdir(parents=True)
+    a, b, c, d = FOUR
+    comparisons_path = ws_data / "pairwise_comparisons.jsonl"
+    comparisons_path.write_text(
+        "\n".join(
+            [
+                json.dumps({"ts": "2026-08-10T00:00:00+00:00", "winner": a, "loser": b}),
+                json.dumps({"ts": "2026-08-10T00:01:00+00:00", "winner": a, "loser": b}),
+                json.dumps({"ts": "2026-08-10T00:02:00+00:00", "winner": a, "loser": c}),
+                json.dumps(
+                    {"ts": "2026-08-10T00:03:00+00:00", "winner": "zzzz9999-other", "loser": a}
+                ),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("FAA_")}
+    src_path = str(repo_root / "src")
+    env["PYTHONPATH"] = (
+        f"{src_path}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_path
+    )
+    env["HOME"] = str(home)
+    env["FAA_WORKSPACE"] = str(workspace)
+
+    qs_three = _qs((a, b, c))
+    qs_four = _qs(FOUR)
+
+    proc1 = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+import json
+from fastapi.testclient import TestClient
+from fine_art_archive.api import main
+
+client = TestClient(main.app)
+next_three = client.get("/preference/comparisons/next?{qs_three}").json()
+sum_three = client.get("/preference/comparisons/summary?{qs_three}").json()
+sum_four = client.get("/preference/comparisons/summary?{qs_four}").json()
+post_res = client.post("/preference/comparisons", json={{"winner": "{c}", "loser": "{d}"}})
+print(json.dumps({{
+    "next_three": next_three,
+    "sum_three": sum_three,
+    "sum_four": sum_four,
+    "post_status": post_res.status_code,
+}}))
+""",
+        ],
+        cwd=str(repo_root),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert proc1.returncode == 0, proc1.stdout + proc1.stderr
+    p1 = json.loads(proc1.stdout)
+    assert p1["next_three"]["comparisons_done"] == 3
+    assert p1["sum_three"]["comparable"] is True
+    assert p1["sum_three"]["ranking"][0]["work_id"] == a
+    assert p1["sum_four"]["comparable"] is False
+    assert p1["sum_four"]["ranking"][0]["work_id"] == a
+    assert p1["post_status"] == 200
+
+    proc2 = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+import json
+from fastapi.testclient import TestClient
+from fine_art_archive.api import main
+
+client = TestClient(main.app)
+print(json.dumps({{
+    "next_four": client.get("/preference/comparisons/next?{qs_four}").json(),
+    "sum_four": client.get("/preference/comparisons/summary?{qs_four}").json(),
+}}))
+""",
+        ],
+        cwd=str(repo_root),
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert proc2.returncode == 0, proc2.stdout + proc2.stderr
+    p2 = json.loads(proc2.stdout)
+    assert p2["next_four"]["comparisons_done"] == 4
+    assert p2["sum_four"]["comparable"] is True
+    assert p2["sum_four"]["ranking"][0]["work_id"] == a
