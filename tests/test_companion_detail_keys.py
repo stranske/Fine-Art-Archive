@@ -162,7 +162,7 @@ const document = {
               `<button class="modality-btn([^"]*)" data-mod="${esc.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")}"`
             );
             detailEl._html = detailEl._html.replace(activeRe, (_full, clsPart) => {
-              let next = clsPart.replace(/\\s*active/g, "");
+              let next = clsPart.replace(/\s*active/g, "");
               if (on) next = next.includes("active") ? next : next + " active";
               return `<button class="modality-btn${next}" data-mod="${esc}"`;
             });
@@ -785,6 +785,7 @@ console.log(JSON.stringify(inspectDetailHtml()));
     snap = observed
     assert snap["imgSrc"] == "/works/work-c/image?max=1600"
     assert snap["modalityState"] is None
+    assert snap["activeModality"] == ""
 
 
 def test_exit_queue_rerender_keeps_modality_bar_and_image_aligned(tmp_path: Path) -> None:
