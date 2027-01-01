@@ -487,17 +487,15 @@ const fetch = (url, options = {}) => {
     return parsed
 
 
-@pytest.mark.parametrize(
-    "open_before_late_responses", [True, False], ids=["detail-first", "detail-last"]
-)
+@pytest.mark.parametrize("detail_timing", ["rendered", "pending", "deferred"])
 @pytest.mark.parametrize("alpha_body_pending", [False, True], ids=["late-headers", "late-body"])
 def test_reversed_queue_responses_and_late_browse_keep_beta(
-    tmp_path: Path, open_before_late_responses: bool, alpha_body_pending: bool
+    tmp_path: Path, detail_timing: str, alpha_body_pending: bool
 ) -> None:
     observed = _run_node_scenario(
         tmp_path,
         "queue-response-order",
-        f"const openBeforeLateResponses = {json.dumps(open_before_late_responses)};\n"
+        f"const detailTiming = {json.dumps(detail_timing)};\n"
         f"const alphaBodyPending = {json.dumps(alpha_body_pending)};\n"
         """
 const browse = startBrowse();
@@ -509,8 +507,7 @@ if (alphaBodyPending) {
 }
 const beta = selectQueue("Beta");
 
-async function finishAutoOpen() {
-  runAutoOpenTimers();
+async function finishBetaDetail() {
   nextDeferredFor("beta-first").resolve({
     ok: true,
     json: async () => makeWorkPayload("beta-first"),
@@ -521,7 +518,8 @@ async function finishAutoOpen() {
 finishQueue("Beta", "beta-first", "beta-second");
 await beta;
 const afterBeta = inspectList();
-if (openBeforeLateResponses) await finishAutoOpen();
+if (detailTiming !== "deferred") runAutoOpenTimers();
+if (detailTiming === "rendered") await finishBetaDetail();
 if (alphaBodyPending) {
   resolveAlphaBody(listPayload("Alpha", "alpha-first"));
 } else {
@@ -532,11 +530,15 @@ const afterAlpha = inspectList();
 browse.respond(listPayload("Browse", "browse-first"));
 const afterBrowse = inspectList();
 const searchCanceled = startBrowse("/works").canceled;
+const requestsBeforeDetailFinishes = [...workRequests];
+const renderedBeforeDetailFinishes = inspectDetailHtml().renderedWorkId;
 
-if (!openBeforeLateResponses) await finishAutoOpen();
 runAutoOpenTimers();
+if (detailTiming !== "rendered") await finishBetaDetail();
 console.log(JSON.stringify({
-  afterBeta, afterAlpha, afterBrowse, searchCanceled, workRequests, detail: inspectDetailHtml(),
+  afterBeta, afterAlpha, afterBrowse, searchCanceled,
+  requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
+  workRequests, detail: inspectDetailHtml(),
 }));
 """,
     )
@@ -550,8 +552,15 @@ console.log(JSON.stringify({
     assert observed["afterAlpha"] == expected
     assert observed["afterBrowse"] == expected
     assert observed["searchCanceled"] is True
+    assert observed["requestsBeforeDetailFinishes"] == (
+        [] if detail_timing == "deferred" else ["beta-first"]
+    )
+    assert observed["renderedBeforeDetailFinishes"] == (
+        "beta-first" if detail_timing == "rendered" else None
+    )
     assert observed["workRequests"] == ["beta-first"]
     assert observed["detail"]["detailOpen"] is True
+    assert observed["detail"]["renderedWorkId"] == "beta-first"
     assert observed["detail"]["imgSrc"] == "/works/beta-first/image?max=1600"
     assert observed["detail"]["posText"] == "1 of 2"
 
