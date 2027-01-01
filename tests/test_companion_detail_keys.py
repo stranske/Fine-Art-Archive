@@ -483,18 +483,33 @@ const fetch = (url, options = {}) => {
     return parsed
 
 
-def test_reversed_queue_responses_and_late_browse_keep_beta(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "open_before_late_responses", [True, False], ids=["detail-first", "detail-last"]
+)
+def test_reversed_queue_responses_and_late_browse_keep_beta(
+    tmp_path: Path, open_before_late_responses: bool
+) -> None:
     observed = _run_node_scenario(
         tmp_path,
         "queue-response-order",
-        """
+        f"const openBeforeLateResponses = {json.dumps(open_before_late_responses)};\n" """
 const browse = startBrowse();
 const alpha = selectQueue("Alpha");
 const beta = selectQueue("Beta");
 
+async function finishAutoOpen() {
+  runAutoOpenTimers();
+  nextDeferredFor("beta-first").resolve({
+    ok: true,
+    json: async () => makeWorkPayload("beta-first"),
+  });
+  await flushMicrotasks();
+}
+
 finishQueue("Beta", "beta-first", "beta-second");
 await beta;
 const afterBeta = inspectList();
+if (openBeforeLateResponses) await finishAutoOpen();
 finishQueue("Alpha", "alpha-first");
 await alpha;
 const afterAlpha = inspectList();
@@ -502,12 +517,8 @@ browse.respond(listPayload("Browse", "browse-first"));
 const afterBrowse = inspectList();
 const searchCanceled = startBrowse("/works").canceled;
 
+if (!openBeforeLateResponses) await finishAutoOpen();
 runAutoOpenTimers();
-nextDeferredFor("beta-first").resolve({
-  ok: true,
-  json: async () => makeWorkPayload("beta-first"),
-});
-await flushMicrotasks();
 console.log(JSON.stringify({
   afterBeta, afterAlpha, afterBrowse, searchCanceled, workRequests, detail: inspectDetailHtml(),
 }));
@@ -646,7 +657,9 @@ console.log(JSON.stringify({
     }
     assert observed["automaticOpens"] == []
     assert observed["workRequests"] == ["browse-second"]
+    assert observed["detail"]["detailOpen"] is True
     assert observed["detail"]["renderedWorkId"] == "browse-second"
+    assert observed["detail"]["imgSrc"] == "/works/browse-second/image?max=1600"
     assert observed["detail"]["posText"] == "2 of 2"
     assert observed["detail"]["hasQueueBadge"] is False
     assert len(observed["ratingPosts"]) == 1
