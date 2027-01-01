@@ -1,4 +1,4 @@
-"""Node-driven tests for companion detail loading and keyboard rating races."""
+"""Node-driven tests for companion list, detail, and keyboard rating races."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 
 
 def _extract_detail_runtime() -> str:
-    """Extract the real detail-load, rating, and keydown blocks from index.html."""
+    """Extract the list, detail-load, rating, and keydown blocks from index.html."""
     from fine_art_archive.api.main import UI_FILE
 
     ui = UI_FILE.read_text(encoding="utf-8")
@@ -24,7 +24,8 @@ def _extract_detail_runtime() -> str:
             "    // Fetch + render the full per-work rating history into the detail view.",
             "    // ----- URL hash handling: #wid=<id> opens that work on load -----",
         ),
-        ("    function exitQueue() {", "    async function loadQueueFromPicker() {"),
+        ("    function exitQueue() {", "    // Renderer factored out"),
+        ("    function ratingCell(w) {", "  </script>"),
     )
     parts: list[str] = []
     for start, end in slices:
@@ -65,7 +66,9 @@ const htmxCalls = [];
 const ratingPosts = [];
 const workRequests = [];
 const pendingWorkFetches = new Map(); // wid -> [{resolve, reject, url}]
+const pendingQueueFetches = new Map();
 const keydownListeners = [];
+const bodyEventListeners = new Map();
 const bodyChildren = [];
 let dzEscRegistrations = 0;
 let osdDestroyCount = 0;
@@ -103,7 +106,11 @@ const toastEl = {
   },
 };
 
-const pickerEl = { value: "" };
+const pickerEl = {
+  value: "",
+  options: ["", "Alpha", "Beta"].map((value) => ({ value, textContent: value })),
+};
+const resultsEl = { id: "results", innerHTML: "" };
 const ratingHistoryEl = { textContent: "", innerHTML: "" };
 const notesEl = { value: "" };
 const surfaceEl = { value: "companion-app" };
@@ -153,6 +160,7 @@ function makeOverlayEl() {
 const osdCanvasEl = { id: "osd-canvas" };
 const elementById = {
   detail: detailEl,
+  results: resultsEl,
   toast: toastEl,
   "queue-picker": pickerEl,
   "rating-history": ratingHistoryEl,
@@ -166,6 +174,7 @@ const document = {
   body: {
     classList: bodyClassList,
     appendChild(el) { bodyChildren.push(el); },
+    addEventListener(type, listener) { bodyEventListeners.set(type, listener); },
   },
   fullscreenElement: null,
   exitFullscreen: async () => {},
@@ -241,8 +250,35 @@ const localStorage = {
   setItem: (k, v) => { storageMap.set(k, String(v)); },
   removeItem: (k) => { storageMap.delete(k); },
 };
+const browseLoads = [];
+function startBrowse(path = "/works?limit=50") {
+  const xhr = { responseText: "" };
+  const detail = { xhr, requestConfig: { path }, target: resultsEl };
+  const requestEvent = {
+    detail,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  };
+  bodyEventListeners.get("htmx:beforeRequest")?.(requestEvent);
+  const load = {
+    canceled: requestEvent.defaultPrevented,
+    respond(payload) {
+      if (this.canceled) throw new Error("Browse request was canceled");
+      xhr.responseText = JSON.stringify(payload);
+      const swapEvent = { detail: { ...detail, shouldSwap: true } };
+      bodyEventListeners.get("htmx:beforeSwap")?.(swapEvent);
+      if (swapEvent.detail.shouldSwap) resultsEl.innerHTML = xhr.responseText;
+      bodyEventListeners.get("htmx:afterRequest")?.({ detail });
+    },
+  };
+  browseLoads.push(load);
+  return load;
+}
 const htmx = {
-  ajax: (method, url, target) => { htmxCalls.push({ method, url, target }); },
+  ajax(method, url, target) {
+    htmxCalls.push({ method, url, target });
+    return startBrowse(url);
+  },
 };
 
 // Non-detail helpers referenced by openWork / renderDetail / closeDetail.
@@ -255,14 +291,45 @@ const updateRatingHud = () => {};
 
 // Track timers so tests run deterministically without hanging on Save & Next.
 const scheduledTimers = [];
+const autoOpenTimers = [];
 const realSetTimeout = global.setTimeout;
 global.setTimeout = (fn, ms) => {
+  if (ms === 200) {
+    autoOpenTimers.push(fn);
+    return autoOpenTimers.length;
+  }
   if (ms === 250) {
     scheduledTimers.push(fn);
     return scheduledTimers.length;
   }
   return realSetTimeout(fn, 0);
 };
+
+function listPayload(name, ...workIds) {
+  return { name, total: workIds.length, works: workIds.map((work_id) => ({ work_id })) };
+}
+
+function selectQueue(name) {
+  pickerEl.value = name;
+  return loadQueueFromPicker();
+}
+
+function finishQueue(name, ...workIds) {
+  const resolve = pendingQueueFetches.get(name).shift();
+  resolve({ ok: true, json: async () => listPayload(name, ...workIds) });
+}
+
+function inspectList() {
+  return {
+    picker: pickerEl.value,
+    rows: Array.from(resultsEl.innerHTML.matchAll(/data-wid="([^"]+)"/g), (m) => m[1]),
+    queue: [...workQueue],
+  };
+}
+
+function runAutoOpenTimers() {
+  for (const timer of autoOpenTimers.splice(0)) timer();
+}
 
 function makeWorkPayload(wid, title, third) {
   const payload = {
@@ -347,6 +414,13 @@ const fetch = (url, options = {}) => {
   if (url === "/debug/log") {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
   }
+  if (url.startsWith("/queues/")) {
+    const name = decodeURIComponent(url.slice("/queues/".length));
+    return new Promise((resolve) => {
+      if (!pendingQueueFetches.has(name)) pendingQueueFetches.set(name, []);
+      pendingQueueFetches.get(name).push(resolve);
+    });
+  }
   const rateMatch = url.match(/^\/works\/([^/]+)\/rate$/);
   if (rateMatch && options.method === "POST") {
     ratingPosts.push({
@@ -407,6 +481,163 @@ const fetch = (url, options = {}) => {
     parsed = json.loads(proc.stdout)
     assert isinstance(parsed, dict)
     return parsed
+
+
+def test_reversed_queue_responses_and_late_browse_keep_beta(tmp_path: Path) -> None:
+    observed = _run_node_scenario(
+        tmp_path,
+        "queue-response-order",
+        """
+const browse = startBrowse();
+const alpha = selectQueue("Alpha");
+const beta = selectQueue("Beta");
+
+finishQueue("Beta", "beta-first", "beta-second");
+await beta;
+const afterBeta = inspectList();
+finishQueue("Alpha", "alpha-first");
+await alpha;
+const afterAlpha = inspectList();
+browse.respond(listPayload("Browse", "browse-first"));
+const afterBrowse = inspectList();
+const searchCanceled = startBrowse("/works").canceled;
+
+runAutoOpenTimers();
+console.log(JSON.stringify({ afterBeta, afterAlpha, afterBrowse, searchCanceled, workRequests }));
+""",
+    )
+
+    expected = {
+        "picker": "Beta",
+        "rows": ["beta-first", "beta-second"],
+        "queue": ["beta-first", "beta-second"],
+    }
+    assert observed["afterBeta"] == expected
+    assert observed["afterAlpha"] == expected
+    assert observed["afterBrowse"] == expected
+    assert observed["searchCanceled"] is True
+    assert observed["workRequests"] == ["beta-first"]
+
+
+def test_new_queue_and_manual_open_invalidate_deferred_queue_opens(tmp_path: Path) -> None:
+    observed = _run_node_scenario(
+        tmp_path,
+        "queue-timer-order",
+        """
+const alpha = selectQueue("Alpha");
+finishQueue("Alpha", "alpha-first");
+await alpha;
+const beta = selectQueue("Beta");
+runAutoOpenTimers();
+const opensWhileBetaLoads = [...workRequests];
+finishQueue("Beta", "beta-first", "beta-second");
+await beta;
+
+const manual = openWork(inspectList().rows[1]);
+nextDeferredFor("beta-second").resolve({
+  ok: true,
+  json: async () => makeWorkPayload("beta-second"),
+});
+await manual;
+runAutoOpenTimers();
+console.log(JSON.stringify({ opensWhileBetaLoads, workRequests, detail: inspectDetailHtml() }));
+""",
+    )
+
+    assert observed["opensWhileBetaLoads"] == []
+    assert observed["workRequests"] == ["beta-second"]
+    assert observed["detail"]["renderedWorkId"] == "beta-second"
+
+
+def test_latest_request_wins_when_reloading_same_queue(tmp_path: Path) -> None:
+    observed = _run_node_scenario(
+        tmp_path,
+        "same-queue-request-order",
+        """
+const older = selectQueue("Alpha");
+let resolveOlderBody;
+const olderBody = new Promise((resolve) => { resolveOlderBody = resolve; });
+pendingQueueFetches.get("Alpha").shift()({ ok: true, json: () => olderBody });
+await flushMicrotasks();
+
+const newer = selectQueue("Alpha");
+finishQueue("Alpha", "newest-first");
+await newer;
+resolveOlderBody(listPayload("Alpha", "old-first"));
+await older;
+runAutoOpenTimers();
+console.log(JSON.stringify({ list: inspectList(), workRequests }));
+""",
+    )
+
+    assert observed["list"] == {
+        "picker": "Alpha",
+        "rows": ["newest-first"],
+        "queue": ["newest-first"],
+    }
+    assert observed["workRequests"] == ["newest-first"]
+
+
+def test_exit_queue_discards_pending_list_and_auto_open_then_rates_browse_work(
+    tmp_path: Path,
+) -> None:
+    observed = _run_node_scenario(
+        tmp_path,
+        "exit-pending-queues",
+        r"""
+const alpha = selectQueue("Alpha");
+finishQueue("Alpha", "alpha-first");
+await alpha;
+exitQueue();
+browseLoads.at(-1).respond(listPayload("Browse", "browse-first"));
+runAutoOpenTimers();
+const afterExitWithTimer = inspectList();
+
+const beta = selectQueue("Beta");
+exitQueue();
+browseLoads.at(-1).respond(listPayload("Browse", "browse-first", "browse-second"));
+finishQueue("Beta", "beta-first");
+await beta;
+runAutoOpenTimers();
+const afterLateBeta = inspectList();
+const automaticOpens = [...workRequests];
+
+const rowClick = resultsEl.innerHTML.match(/onclick="openWork\('([^']+)'\)"/);
+if (!rowClick) throw new Error("Browse row has no detail action");
+const manual = openWork(rowClick[1]);
+nextDeferredFor(rowClick[1]).resolve({
+  ok: true,
+  json: async () => makeWorkPayload(rowClick[1]),
+});
+await manual;
+dispatchKey("q");
+dispatchKey("8");
+dispatchKey("Enter", { shiftKey: true });
+await flushMicrotasks();
+console.log(JSON.stringify({
+  afterExitWithTimer, afterLateBeta, automaticOpens, workRequests,
+  detail: inspectDetailHtml(), ratingPosts,
+}));
+""",
+    )
+
+    assert observed["afterExitWithTimer"] == {
+        "picker": "",
+        "rows": ["browse-first"],
+        "queue": ["browse-first"],
+    }
+    assert observed["afterLateBeta"] == {
+        "picker": "",
+        "rows": ["browse-first", "browse-second"],
+        "queue": ["browse-first", "browse-second"],
+    }
+    assert observed["automaticOpens"] == []
+    assert observed["workRequests"] == ["browse-first"]
+    assert observed["detail"]["renderedWorkId"] == "browse-first"
+    assert observed["detail"]["hasQueueBadge"] is False
+    assert len(observed["ratingPosts"]) == 1
+    assert observed["ratingPosts"][0]["url"] == "/works/browse-first/rate"
+    assert observed["ratingPosts"][0]["body"]["quality"] == 8
 
 
 def test_reversed_ab_order_keeps_latest_work_b_for_view_buttons_and_keyboard_post(
