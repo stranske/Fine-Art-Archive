@@ -503,7 +503,14 @@ const afterBrowse = inspectList();
 const searchCanceled = startBrowse("/works").canceled;
 
 runAutoOpenTimers();
-console.log(JSON.stringify({ afterBeta, afterAlpha, afterBrowse, searchCanceled, workRequests }));
+nextDeferredFor("beta-first").resolve({
+  ok: true,
+  json: async () => makeWorkPayload("beta-first"),
+});
+await flushMicrotasks();
+console.log(JSON.stringify({
+  afterBeta, afterAlpha, afterBrowse, searchCanceled, workRequests, detail: inspectDetailHtml(),
+}));
 """,
     )
 
@@ -517,6 +524,9 @@ console.log(JSON.stringify({ afterBeta, afterAlpha, afterBrowse, searchCanceled,
     assert observed["afterBrowse"] == expected
     assert observed["searchCanceled"] is True
     assert observed["workRequests"] == ["beta-first"]
+    assert observed["detail"]["detailOpen"] is True
+    assert observed["detail"]["imgSrc"] == "/works/beta-first/image?max=1600"
+    assert observed["detail"]["posText"] == "1 of 2"
 
 
 def test_new_queue_and_manual_open_invalidate_deferred_queue_opens(tmp_path: Path) -> None:
@@ -596,20 +606,23 @@ const afterExitWithTimer = inspectList();
 const beta = selectQueue("Beta");
 exitQueue();
 browseLoads.at(-1).respond(listPayload("Browse", "browse-first", "browse-second"));
-finishQueue("Beta", "beta-first");
-await beta;
-runAutoOpenTimers();
-const afterLateBeta = inspectList();
 const automaticOpens = [...workRequests];
 
-const rowClick = resultsEl.innerHTML.match(/onclick="openWork\('([^']+)'\)"/);
-if (!rowClick) throw new Error("Browse row has no detail action");
+const rowClicks = [...resultsEl.innerHTML.matchAll(/onclick="openWork\('([^']+)'\)"/g)];
+const rowClick = rowClicks[1];
+if (!rowClick) throw new Error("Second Browse row has no detail action");
 const manual = openWork(rowClick[1]);
 nextDeferredFor(rowClick[1]).resolve({
   ok: true,
   json: async () => makeWorkPayload(rowClick[1]),
 });
 await manual;
+
+finishQueue("Beta", "beta-first");
+await beta;
+runAutoOpenTimers();
+const afterLateBeta = inspectList();
+
 dispatchKey("q");
 dispatchKey("8");
 dispatchKey("Enter", { shiftKey: true });
@@ -632,11 +645,12 @@ console.log(JSON.stringify({
         "queue": ["browse-first", "browse-second"],
     }
     assert observed["automaticOpens"] == []
-    assert observed["workRequests"] == ["browse-first"]
-    assert observed["detail"]["renderedWorkId"] == "browse-first"
+    assert observed["workRequests"] == ["browse-second"]
+    assert observed["detail"]["renderedWorkId"] == "browse-second"
+    assert observed["detail"]["posText"] == "2 of 2"
     assert observed["detail"]["hasQueueBadge"] is False
     assert len(observed["ratingPosts"]) == 1
-    assert observed["ratingPosts"][0]["url"] == "/works/browse-first/rate"
+    assert observed["ratingPosts"][0]["url"] == "/works/browse-second/rate"
     assert observed["ratingPosts"][0]["body"]["quality"] == 8
 
 
