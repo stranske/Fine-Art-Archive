@@ -630,6 +630,7 @@ browseLoads.at(-1).respond(listPayload("Browse", "browse-first"));
 runAutoOpenTimers();
 const afterExitWithTimer = inspectList();
 
+const olderBrowse = startBrowse("/works?q=earlier");
 const beta = selectQueue("Beta");
 exitQueue();
 browseLoads.at(-1).respond(listPayload("Browse", "browse-first", "browse-second"));
@@ -645,6 +646,8 @@ nextDeferredFor(rowClick[1]).resolve({
 });
 await manual;
 
+olderBrowse.respond(listPayload("Browse search", "old-browse-first"));
+const afterLateBrowse = inspectList();
 finishQueue("Beta", "beta-first");
 await beta;
 runAutoOpenTimers();
@@ -655,7 +658,7 @@ dispatchKey("8");
 dispatchKey("Enter", { shiftKey: true });
 await flushMicrotasks();
 console.log(JSON.stringify({
-  afterExitWithTimer, afterLateBeta, automaticOpens, workRequests,
+  afterExitWithTimer, afterLateBrowse, afterLateBeta, automaticOpens, workRequests,
   detail: inspectDetailHtml(), ratingPosts,
 }));
 """,
@@ -666,11 +669,13 @@ console.log(JSON.stringify({
         "rows": ["browse-first"],
         "queue": ["browse-first"],
     }
-    assert observed["afterLateBeta"] == {
+    expected_browse = {
         "picker": "",
         "rows": ["browse-first", "browse-second"],
         "queue": ["browse-first", "browse-second"],
     }
+    assert observed["afterLateBrowse"] == expected_browse
+    assert observed["afterLateBeta"] == expected_browse
     assert observed["automaticOpens"] == []
     assert observed["workRequests"] == ["browse-second"]
     assert observed["detail"]["detailOpen"] is True
