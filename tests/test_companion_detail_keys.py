@@ -507,6 +507,10 @@ if (alphaBodyPending) {
 }
 const beta = selectQueue("Beta");
 
+function inspectQueueList() {
+  return { ...inspectList(), labels: pickerEl.options.map((option) => option.textContent) };
+}
+
 async function finishBetaDetail() {
   nextDeferredFor("beta-first").resolve({
     ok: true,
@@ -517,7 +521,7 @@ async function finishBetaDetail() {
 
 finishQueue("Beta", "beta-first", "beta-second");
 await beta;
-const afterBeta = inspectList();
+const afterBeta = inspectQueueList();
 if (detailTiming !== "deferred") runAutoOpenTimers();
 if (detailTiming === "rendered") await finishBetaDetail();
 if (alphaBodyPending) {
@@ -526,9 +530,9 @@ if (alphaBodyPending) {
   finishQueue("Alpha", "alpha-first");
 }
 await alpha;
-const afterAlpha = inspectList();
+const afterAlpha = inspectQueueList();
 browse.respond(listPayload("Browse", "browse-first"));
-const afterBrowse = inspectList();
+const afterBrowse = inspectQueueList();
 const searchCanceled = startBrowse("/works").canceled;
 const requestsBeforeDetailFinishes = [...workRequests];
 const renderedBeforeDetailFinishes = inspectDetailHtml().renderedWorkId;
@@ -545,6 +549,7 @@ console.log(JSON.stringify({
 
     expected = {
         "picker": "Beta",
+        "labels": ["", "Alpha", "Beta (2)"],
         "rows": ["beta-first", "beta-second"],
         "queue": ["beta-first", "beta-second"],
     }
