@@ -314,9 +314,13 @@ function selectQueue(name) {
   return loadQueueFromPicker();
 }
 
-function finishQueue(name, ...workIds) {
+function respondToQueue(name, json) {
   const resolve = pendingQueueFetches.get(name).shift();
-  resolve({ ok: true, json: async () => listPayload(name, ...workIds) });
+  resolve({ ok: true, json });
+}
+
+function finishQueue(name, ...workIds) {
+  respondToQueue(name, async () => listPayload(name, ...workIds));
 }
 
 function inspectList() {
@@ -486,15 +490,23 @@ const fetch = (url, options = {}) => {
 @pytest.mark.parametrize(
     "open_before_late_responses", [True, False], ids=["detail-first", "detail-last"]
 )
+@pytest.mark.parametrize("alpha_body_pending", [False, True], ids=["late-headers", "late-body"])
 def test_reversed_queue_responses_and_late_browse_keep_beta(
-    tmp_path: Path, open_before_late_responses: bool
+    tmp_path: Path, open_before_late_responses: bool, alpha_body_pending: bool
 ) -> None:
     observed = _run_node_scenario(
         tmp_path,
         "queue-response-order",
-        f"const openBeforeLateResponses = {json.dumps(open_before_late_responses)};\n" """
+        f"const openBeforeLateResponses = {json.dumps(open_before_late_responses)};\n"
+        f"const alphaBodyPending = {json.dumps(alpha_body_pending)};\n"
+        """
 const browse = startBrowse();
 const alpha = selectQueue("Alpha");
+let resolveAlphaBody;
+if (alphaBodyPending) {
+  respondToQueue("Alpha", () => new Promise((resolve) => { resolveAlphaBody = resolve; }));
+  await flushMicrotasks();
+}
 const beta = selectQueue("Beta");
 
 async function finishAutoOpen() {
@@ -510,7 +522,11 @@ finishQueue("Beta", "beta-first", "beta-second");
 await beta;
 const afterBeta = inspectList();
 if (openBeforeLateResponses) await finishAutoOpen();
-finishQueue("Alpha", "alpha-first");
+if (alphaBodyPending) {
+  resolveAlphaBody(listPayload("Alpha", "alpha-first"));
+} else {
+  finishQueue("Alpha", "alpha-first");
+}
 await alpha;
 const afterAlpha = inspectList();
 browse.respond(listPayload("Browse", "browse-first"));
