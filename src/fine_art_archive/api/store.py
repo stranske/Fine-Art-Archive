@@ -804,12 +804,24 @@ def invalidate_ratings_cache() -> None:
     _RATINGS_UNREADABLE = False
 
 
+def append_jsonl_line(path: Path, payload: str) -> None:
+    """Append one serialized JSON line, separating from an unterminated prior line."""
+    encoded = payload.encode("utf-8") + b"\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "ab+") as handle:
+        handle.seek(0, os.SEEK_END)
+        needs_separator = False
+        if handle.tell() > 0:
+            handle.seek(-1, os.SEEK_END)
+            needs_separator = handle.read(1) != b"\n"
+            handle.seek(0, os.SEEK_END)
+        handle.write(b"\n" + encoded if needs_separator else encoded)
+
+
 def append_rating(event: dict) -> None:
     """Append a rating event and invalidate cached rating reads."""
     payload = json.dumps(event, ensure_ascii=False, allow_nan=False)
-    RATINGS_LOG.parent.mkdir(parents=True, exist_ok=True)
-    with open(RATINGS_LOG, "a", encoding="utf-8") as handle:
-        handle.write(payload + "\n")
+    append_jsonl_line(RATINGS_LOG, payload)
     invalidate_ratings_cache()
 
 

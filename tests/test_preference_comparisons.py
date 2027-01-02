@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -132,6 +134,32 @@ def test_stored_pick_appends_winner_and_loser(client: TestClient, compare_archiv
     assert row["winner"] == a
     assert row["loser"] == b
     assert "ts" in row
+
+
+def test_append_preserves_existing_record_without_trailing_newline(
+    client: TestClient, compare_archive: Path
+) -> None:
+    """Appending to a JSONL file missing a final newline must not fuse two records."""
+    a, b, c = FOUR[0], FOUR[1], FOUR[2]
+    compare_archive.write_text(
+        json.dumps({"ts": "2026-08-09T00:00:00+00:00", "winner": a, "loser": b}),
+        encoding="utf-8",
+    )
+    before = client.get("/preference/comparisons/next?" + _qs((a, b, c))).json()
+    assert before["comparisons_done"] == 1
+
+    assert _pick(client, b, c) == 200
+
+    raw = compare_archive.read_text(encoding="utf-8")
+    assert raw.endswith("\n")
+    rows = [json.loads(line) for line in raw.splitlines()]
+    assert len(rows) == 2
+    assert (rows[0]["winner"], rows[0]["loser"]) == (a, b)
+    assert (rows[1]["winner"], rows[1]["loser"]) == (b, c)
+
+    after = client.get("/preference/comparisons/next?" + _qs((a, b, c))).json()
+    assert after["comparisons_done"] == 2
+    assert _ranking(client, (a, b, c)) == [a, b, c]
 
 
 def test_malformed_jsonl_lines_are_ignored_when_loading_pairs(
@@ -337,6 +365,227 @@ def test_compare_panel_wires_companion_to_preference_routes() -> None:
     assert 'fetch("/preference/comparisons"' in page
     assert "sum.comparable" in page
     assert "cannot be ranked against each other yet" in page
+
+
+def _run_compare_panel_in_node(
+    tmp_path: Path,
+    work_ids: list[str],
+    next_payloads: list[dict[str, Any]],
+    summary_payloads: list[dict[str, Any]],
+    *,
+    pick_after_load: tuple[str, str] | None = None,
+) -> dict[str, Any]:
+    """Execute the real Compare panel JS from index.html in Node and return rendered state."""
+    node = shutil.which("node")
+    assert node is not None, "node is required to execute companion UI handlers"
+
+    ui = main.UI_FILE.read_text(encoding="utf-8")
+    start_marker = "    // ----- pairwise compare: forced choice when absolute ratings tie -----"
+    end_marker = "    // ----- newly acquired: LOOK at the picture, not at a 68 px icon -----"
+    s_idx = ui.index(start_marker)
+    e_idx = ui.index(end_marker, s_idx)
+    compare_js = ui[s_idx:e_idx]
+
+    script = (
+        "const workQueue = "
+        + json.dumps(work_ids)
+        + ";\n"
+        + "const lastListPayload = null;\n"
+        + "const nextPayloads = "
+        + json.dumps(next_payloads)
+        + ";\n"
+        + "const summaryPayloads = "
+        + json.dumps(summary_payloads)
+        + ";\n"
+        + "const pickAfterLoad = "
+        + json.dumps(list(pick_after_load) if pick_after_load is not None else None)
+        + ";\n"
+        + """
+let nextIdx = 0;
+let sumIdx = 0;
+const posts = [];
+const toasts = [];
+const det = {
+  innerHTML: "",
+  classList: { contains: (name) => name === "open" },
+};
+function showDetailPanel() { return det; }
+function toast(msg) { toasts.push(msg); }
+const document = { getElementById: (id) => (id === "detail" ? det : null) };
+async function fetch(url, opts) {
+  if (url.startsWith("/preference/comparisons/next?")) {
+    const payload = nextPayloads[Math.min(nextIdx++, nextPayloads.length - 1)];
+    return { ok: true, status: 200, json: async () => payload };
+  }
+  if (url.startsWith("/preference/comparisons/summary?")) {
+    const payload = summaryPayloads[Math.min(sumIdx++, summaryPayloads.length - 1)];
+    return { ok: true, status: 200, json: async () => payload };
+  }
+  if (url === "/preference/comparisons" && opts && opts.method === "POST") {
+    const body = JSON.parse(opts.body);
+    posts.push(body);
+    return { ok: true, status: 200, json: async () => body };
+  }
+  throw new Error("unexpected fetch: " + url);
+}
+"""
+        + compare_js
+        + """
+(async () => {
+  await loadCompare();
+  const initialHtml = det.innerHTML;
+  let afterPickHtml = null;
+  if (pickAfterLoad) {
+    await comparePick(pickAfterLoad[0], pickAfterLoad[1]);
+    afterPickHtml = det.innerHTML;
+  }
+  process.stdout.write(JSON.stringify({ html: initialHtml, afterPickHtml, posts, toasts }));
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+    )
+    script_path = tmp_path / "render_compare.js"
+    script_path.write_text(script, encoding="utf-8")
+    proc = subprocess.run(
+        [node, str(script_path)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"node failed:\n{proc.stderr}\n{proc.stdout}"
+    return dict(json.loads(proc.stdout))
+
+
+def _render_compare_panel_in_node(
+    tmp_path: Path,
+    work_ids: list[str],
+    next_payload: dict[str, Any],
+    summary_payload: dict[str, Any],
+) -> str:
+    result = _run_compare_panel_in_node(tmp_path, work_ids, [next_payload], [summary_payload])
+    return str(result["html"])
+
+
+def test_compare_panel_surfaces_unmigrated_and_coexisting_history_conflicts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compare UI must prominently warn when checkout comparison history is excluded."""
+    ws_comparisons = _stage_compare_tree(tmp_path, monkeypatch)
+    legacy_checkout = tmp_path / "checkout<tag>" / "data" / "preference_comparisons.jsonl"
+    legacy_checkout.parent.mkdir(parents=True)
+    a, b, c, d = FOUR
+    legacy_checkout.write_text(
+        json.dumps({"ts": "t1", "winner": a, "loser": b}) + "\n",
+        encoding="utf-8",
+    )
+    legacy_before = legacy_checkout.read_bytes()
+    monkeypatch.setattr(main, "LEGACY_PREFERENCE_COMPARISONS", legacy_checkout)
+
+    client = TestClient(main.app)
+    unmigrated_next = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+    unmigrated_sum = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+    assert unmigrated_next["comparisons_done"] == 0
+    assert unmigrated_next["conflict"]["kind"] == "unmigrated_checkout_history"
+
+    # Submitting a pick writes to the workspace file and transitions the conflict to coexisting.
+    picked_pair = unmigrated_next["pair"]
+    assert picked_pair is not None and len(picked_pair) == 2
+    assert _pick(client, picked_pair[0], picked_pair[1]) == 200
+    assert ws_comparisons.is_file()
+    assert legacy_checkout.read_bytes() == legacy_before
+
+    coexisting_next = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+    coexisting_sum = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+    assert coexisting_next["comparisons_done"] == 1
+    assert coexisting_next["conflict"]["kind"] == "coexisting_checkout_history"
+
+    # Exercise loadCompare() -> comparePick() -> re-rendered renderComparePanel() in Node.
+    flow = _run_compare_panel_in_node(
+        tmp_path,
+        list(FOUR),
+        [unmigrated_next, coexisting_next],
+        [unmigrated_sum, coexisting_sum],
+        pick_after_load=(picked_pair[0], picked_pair[1]),
+    )
+    html_unmigrated = str(flow["html"])
+    assert "compare-conflict-banner" in html_unmigrated
+    assert "Prior comparison picks in the checkout history are not loaded here." in html_unmigrated
+    assert "0 comparisons recorded in active history" in html_unmigrated
+    assert html_unmigrated.index("compare-conflict-banner") < html_unmigrated.index(
+        "0 comparisons recorded in active history"
+    )
+    assert html_unmigrated.index("compare-conflict-banner") < html_unmigrated.index(
+        "Prefer this one"
+    )
+    assert "checkout&lt;tag&gt;" in html_unmigrated
+    assert "<tag>" not in html_unmigrated
+    assert str(ws_comparisons) in html_unmigrated
+    assert "FAA_PREFERENCE_COMPARISONS" in html_unmigrated
+    assert "1 record" in html_unmigrated
+
+    assert flow["posts"] == [{"winner": picked_pair[0], "loser": picked_pair[1]}]
+    assert flow["toasts"] == ["saved"]
+    html_coexisting = str(flow["afterPickHtml"])
+    assert "compare-conflict-banner" in html_coexisting
+    assert "Competing checkout comparison history is excluded." in html_coexisting
+    assert "1 comparison recorded in active history" in html_coexisting
+    assert str(ws_comparisons) in html_coexisting
+    assert "FAA_PREFERENCE_COMPARISONS" in html_coexisting
+
+    # Fallback paths: summary-only conflict, null record count, plural records, and message-only.
+    sum_only_html = _render_compare_panel_in_node(
+        tmp_path,
+        list(FOUR),
+        {**coexisting_next, "conflict": None},
+        {
+            **coexisting_sum,
+            "conflict": {
+                **coexisting_sum["conflict"],
+                "competing_records": None,
+            },
+        },
+    )
+    assert "compare-conflict-banner" in sum_only_html
+    assert "(existing records)" in sum_only_html
+
+    plural_html = _render_compare_panel_in_node(
+        tmp_path,
+        list(FOUR),
+        {
+            **unmigrated_next,
+            "conflict": {
+                **unmigrated_next["conflict"],
+                "competing_records": 2,
+            },
+        },
+        unmigrated_sum,
+    )
+    assert "(2 records)" in plural_html
+
+    message_only_html = _render_compare_panel_in_node(
+        tmp_path,
+        list(FOUR),
+        {
+            **unmigrated_next,
+            "conflict": {"message": "Excluded <script>alert(1)</script> checkout history."},
+        },
+        {**unmigrated_sum, "conflict": None},
+    )
+    assert "compare-conflict-banner" in message_only_html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in message_only_html
+    assert "<script>" not in message_only_html
+
+    # Without a conflict, no conflict banner or active-history qualifier is shown.
+    legacy_checkout.unlink()
+    clean_next = client.get("/preference/comparisons/next?" + _qs(FOUR)).json()
+    clean_sum = client.get("/preference/comparisons/summary?" + _qs(FOUR)).json()
+    assert clean_next["conflict"] is None
+
+    html_clean = _render_compare_panel_in_node(tmp_path, list(FOUR), clean_next, clean_sum)
+    assert "compare-conflict-banner" not in html_clean
+    assert "in active history" not in html_clean
 
 
 def test_coexisting_checkout_and_workspace_histories_surface_conflict(

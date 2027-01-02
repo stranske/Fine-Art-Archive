@@ -1771,9 +1771,7 @@ def _load_preference_comparison_pairs() -> list[tuple[str, str]]:
 
 
 def _append_preference_comparison_event(event: dict) -> None:
-    PREFERENCE_COMPARISONS.parent.mkdir(parents=True, exist_ok=True)
-    with open(PREFERENCE_COMPARISONS, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+    store.append_jsonl_line(PREFERENCE_COMPARISONS, json.dumps(event, ensure_ascii=False))
 
 
 def _preference_candidate_ids(work_ids: list[str]) -> list[str]:

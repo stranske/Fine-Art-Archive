@@ -423,6 +423,61 @@ def test_append_rating_rejects_non_finite_json(
     assert not isolated_ratings_log.exists()
 
 
+def test_append_rating_preserves_existing_record_without_trailing_newline(
+    isolated_ratings_log,
+) -> None:
+    """Appending to a ratings log missing a final newline must keep both records readable."""
+    isolated_ratings_log.write_text(
+        json.dumps(
+            {
+                "work_id": "prior-wid",
+                "quality": 9,
+                "fit": 8,
+                "ts": "2026-08-09T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+    api_store.invalidate_ratings_cache()
+    assert api_store.ratings_corrupt_line_count() == 0
+    prior_before = api_store.latest_rating("prior-wid")
+    assert prior_before is not None
+    assert prior_before["quality"] == 9
+
+    api_store.append_rating(
+        {
+            "work_id": "new-wid",
+            "quality": 7,
+            "fit": 6,
+            "ts": "2026-08-10T00:00:00+00:00",
+        }
+    )
+
+    raw = isolated_ratings_log.read_text(encoding="utf-8")
+    assert raw.endswith("\n")
+    rows = [json.loads(line) for line in raw.splitlines()]
+    assert len(rows) == 2
+    assert api_store.ratings_corrupt_line_count() == 0
+    prior_after = api_store.latest_rating("prior-wid")
+    new_after = api_store.latest_rating("new-wid")
+    assert prior_after is not None and prior_after["quality"] == 9
+    assert new_after is not None and new_after["quality"] == 7
+
+    # Appending to an empty existing file must not insert a leading blank line.
+    isolated_ratings_log.write_text("", encoding="utf-8")
+    api_store.append_rating(
+        {
+            "work_id": "fresh-wid",
+            "quality": 8,
+            "fit": 8,
+            "ts": "2026-08-11T00:00:00+00:00",
+        }
+    )
+    fresh_raw = isolated_ratings_log.read_text(encoding="utf-8")
+    assert not fresh_raw.startswith("\n")
+    assert len(fresh_raw.splitlines()) == 1
+
+
 def test_rate_work_unknown_surface(
     client: TestClient,
     isolated_ratings_log,
