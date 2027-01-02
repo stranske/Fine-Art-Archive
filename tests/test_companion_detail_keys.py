@@ -110,7 +110,16 @@ const pickerEl = {
   value: "",
   options: ["", "Alpha", "Beta"].map((value) => ({ value, textContent: value })),
 };
-const resultsEl = { id: "results", innerHTML: "" };
+const resultsEl = {
+  id: "results",
+  writes: 0,
+  _html: "",
+  get innerHTML() { return this._html; },
+  set innerHTML(value) {
+    this.writes += 1;
+    this._html = value;
+  },
+};
 const ratingHistoryEl = { textContent: "", innerHTML: "" };
 const notesEl = { value: "" };
 const surfaceEl = { value: "companion-app" };
@@ -522,6 +531,7 @@ async function finishBetaDetail() {
 finishQueue("Beta", "beta-first", "beta-second");
 await beta;
 const afterBeta = inspectQueueList();
+const writesAfterBeta = resultsEl.writes;
 if (detailTiming !== "deferred") runAutoOpenTimers();
 if (detailTiming === "rendered") await finishBetaDetail();
 if (alphaBodyPending) {
@@ -531,8 +541,13 @@ if (alphaBodyPending) {
 }
 await alpha;
 const afterAlpha = inspectQueueList();
+const writesAfterAlpha = resultsEl.writes;
 browse.respond(listPayload("Browse", "browse-first"));
 const afterBrowse = inspectQueueList();
+const lateListWrites = {
+  alpha: writesAfterAlpha - writesAfterBeta,
+  browse: resultsEl.writes - writesAfterAlpha,
+};
 const searchCanceled = startBrowse("/works").canceled;
 const requestsBeforeDetailFinishes = [...workRequests];
 const renderedBeforeDetailFinishes = inspectDetailHtml().renderedWorkId;
@@ -549,7 +564,7 @@ if (nextDetail) {
   await flushMicrotasks();
 }
 console.log(JSON.stringify({
-  afterBeta, afterAlpha, afterBrowse, searchCanceled,
+  afterBeta, afterAlpha, afterBrowse, lateListWrites, searchCanceled,
   requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
   automaticOpens, detail, workRequests, afterNext: inspectDetailHtml(),
 }));
@@ -565,6 +580,7 @@ console.log(JSON.stringify({
     assert observed["afterBeta"] == expected
     assert observed["afterAlpha"] == expected
     assert observed["afterBrowse"] == expected
+    assert observed["lateListWrites"] == {"alpha": 0, "browse": 0}
     assert observed["searchCanceled"] is True
     assert observed["requestsBeforeDetailFinishes"] == (
         [] if detail_timing == "deferred" else ["beta-first"]
