@@ -1457,6 +1457,25 @@ def _chip_label(chip_id: str) -> str:
     return _CHIP_LABELS.get(chip_id, chip_id)
 
 
+def _load_queue_work(work_id: str) -> tuple[dict[str, Any] | None, bool]:
+    """Load a work sidecar for queue projection without crashing on bad files.
+
+    Returns ``(sidecar, unreadable)``. A missing sidecar returns ``(None, False)``;
+    read/parse/shape errors and malformed work IDs return ``(None, True)``.
+    """
+    try:
+        work = store.get_work(work_id)
+    except (OSError, ValueError) as exc:
+        logger.warning("Skipping unreadable sidecar for %r in queue: %s", work_id, exc)
+        return None, True
+    if work is None:
+        return None, False
+    if not isinstance(work, dict):
+        logger.warning("Skipping non-object sidecar for %r in queue", work_id)
+        return None, True
+    return work, False
+
+
 def _dynamic_queue(name: str) -> dict | None:
     if name not in DYNAMIC_QUEUES:
         return None
@@ -1474,15 +1493,27 @@ def _dynamic_queue(name: str) -> dict | None:
             }
         work_ids: list[str] = []
         reasons_by_work: dict[str, list[str]] = {}
+        unreadable_sidecars = 0
         for wid, chips in concerns.items():
-            if store.get_work(wid) is None:
+            work, unreadable = _load_queue_work(wid)
+            if unreadable:
+                unreadable_sidecars += 1
+                continue
+            if work is None:
                 continue
             work_ids.append(wid)
             reasons_by_work[wid] = [_chip_label(chip) for chip in chips]
+        note = (
+            f"{unreadable_sidecars} flagged sidecar"
+            f"{'' if unreadable_sidecars == 1 else 's'} could not be read"
+            if unreadable_sidecars
+            else None
+        )
         return {
             "name": label,
             "description": description,
             "available": True,
+            "note": note,
             "work_ids": work_ids,
             "reasons_by_work": reasons_by_work,
         }
@@ -1580,20 +1611,26 @@ def get_queue(name: str) -> dict:
     # Fetch each work via the store. Preserve queue order.
     works_out = []
     for wid in wids_ordered:
-        w_full = store.get_work(wid)
+        w_full, _unreadable = _load_queue_work(wid)
         if w_full is None:
             continue
         # Look up the inventory row for badge data (n_ratings, last quality/fit)
         # by fetching one matching work via list_works' search index. Simpler:
         # build a minimal row from the sidecar.
         latest = store.latest_rating(wid)
+        raw_artist = w_full.get("artist")
+        artist = raw_artist if isinstance(raw_artist, dict) else {}
+        raw_files = w_full.get("files")
+        files = raw_files if isinstance(raw_files, dict) else {}
+        raw_variants = files.get("variants")
+        variants = raw_variants if isinstance(raw_variants, list) else []
         row: dict[str, Any] = {
             "work_id": wid,
             "title": w_full.get("title", ""),
-            "artist_name": (w_full.get("artist") or {}).get("name", ""),
-            "artist_wikidata_q": (w_full.get("artist") or {}).get("wikidata_q", ""),
+            "artist_name": artist.get("name", ""),
+            "artist_wikidata_q": artist.get("wikidata_q", ""),
             "year": w_full.get("year", ""),
-            "n_variants": len((w_full.get("files") or {}).get("variants") or []),
+            "n_variants": len(variants),
             "_last_rating": (latest or {}).get("rating"),
             "_last_quality": (latest or {}).get("quality"),
             "_last_fit": (latest or {}).get("fit"),
@@ -2065,7 +2102,7 @@ def _data_concerns_summary() -> dict[str, Any]:
         "count": len(queue["work_ids"]) if available else None,
         "blocking": False,
         "note": (
-            None
+            queue.get("note")
             if available
             else queue.get("unavailable_reason") or "ratings log could not be read"
         ),
@@ -3350,9 +3387,12 @@ class RatingIn(BaseModel):
     )
     surface: str = Field(default="companion-app")
     reason_code: str = Field(default="", description="DEPRECATED — use selected_reasons")
-    selected_reasons: list[str] = Field(
-        default_factory=list,
-        description='Toggled chip ids, format "group:chip" (e.g. "affect:somber")',
+    selected_reasons: list[str] | None = Field(
+        default=None,
+        description=(
+            'Toggled chip ids, format "group:chip" (e.g. "affect:somber"). '
+            "Omit or pass null when the caller does not send chip state."
+        ),
     )
     dwell_seconds: float | None = Field(
         default=None,
@@ -3387,9 +3427,11 @@ def rate_work(work_id: str, body: RatingIn) -> dict:
         raise HTTPException(400, f"surface must be in {sorted(SURFACES)}")
     if body.reason_code and body.reason_code not in LEGACY_REASON_CODES:
         raise HTTPException(400, f"reason_code must be in {sorted(LEGACY_REASON_CODES)}")
-    bad_chips = [r for r in body.selected_reasons if r not in _VALID_CHIP_IDS]
-    if bad_chips:
-        raise HTTPException(400, f"unknown chip ids: {bad_chips}")
+    selected_reasons = body.selected_reasons
+    if selected_reasons is not None:
+        bad_chips = [r for r in selected_reasons if r not in _VALID_CHIP_IDS]
+        if bad_chips:
+            raise HTTPException(400, f"unknown chip ids: {bad_chips}")
 
     # Verify the work exists
     if _get_work_checked(work_id) is None:
@@ -3407,7 +3449,8 @@ def rate_work(work_id: str, body: RatingIn) -> dict:
         "rating": body.rating,  # legacy single-axis -2..+2 or None
         "dwell_seconds": body.dwell_seconds,
         "reason_code": body.reason_code or None,  # legacy
-        "selected_reasons": body.selected_reasons or [],
+        "selected_reasons": (list(selected_reasons) if selected_reasons is not None else None),
+        "selected_reasons_explicit": selected_reasons is not None,
         "freetext_by_group": body.freetext_by_group or {},
         "notes": body.notes or None,
     }
