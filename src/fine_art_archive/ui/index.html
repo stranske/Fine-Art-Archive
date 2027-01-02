@@ -2448,11 +2448,13 @@
         return;
       }
       if (!isStillActive()) return;
-      const conflictBanner = compareConflictBanner(next.conflict || sum.conflict);
+      const conflict = next.conflict || sum.conflict;
+      const conflictBanner = compareConflictBanner(conflict);
       const warn = sum.comparable
         ? ""
         : `<p class="sub" style="color:#a33"><strong>Note:</strong> These groups cannot be ranked against each other yet — keep comparing works that bridge separate clusters.</p>`;
-      const progress = `<p class="sub">${next.comparisons_done} comparison${next.comparisons_done === 1 ? "" : "s"} recorded · ${next.recommended} recommended for this set of ${compareIds.length} works</p>`;
+      const progressScope = conflict ? " in active history" : "";
+      const progress = `<p class="sub">${next.comparisons_done} comparison${next.comparisons_done === 1 ? "" : "s"} recorded${progressScope} · ${next.recommended} recommended for this set of ${compareIds.length} works</p>`;
       let pairBlock = "";
       if (next.pair && next.pair.length === 2) {
         const [left, right] = next.pair;
