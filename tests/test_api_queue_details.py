@@ -742,6 +742,17 @@ def test_legacy_rating_omitting_selected_reasons_preserves_data_concerns(
     _stub_empty_gates(monkeypatch)
     _write_work(works, "work-a", title="Work A")
 
+    # Control timestamps deterministically so HTTP requests and synthetic historical
+    # events replay in exact call order without needing synthetic overrides later.
+    tick = 0
+
+    def _next_ts() -> str:
+        nonlocal tick
+        tick += 1
+        return f"2026-10-01T00:00:{tick:02d}+00:00"
+
+    monkeypatch.setattr(api_main, "_now", _next_ts)
+
     flagged = client.post(
         "/works/work-a/rate",
         json={
@@ -754,13 +765,12 @@ def test_legacy_rating_omitting_selected_reasons_preserves_data_concerns(
     assert flagged.status_code == 200
     assert client.get("/queues/data-concerns").json()["total"] == 1
 
-    # Supported legacy single-axis rating that omits selected_reasons.
+    # Supported legacy single-axis rating that omits selected_reasons must preserve concerns.
     legacy = client.post(
         "/works/work-a/rate",
         json={"rating": 1, "surface": "companion-app"},
     )
     assert legacy.status_code == 200
-    assert legacy.json()["event"]["selected_reasons"] is None
 
     store.invalidate_ratings_cache()
     assert client.get("/review").json()["data_concerns"]["count"] == 1
@@ -771,23 +781,38 @@ def test_legacy_rating_omitting_selected_reasons_preserves_data_concerns(
     queue_body = client.get("/queues/data-concerns").json()
     assert queue_body["total"] == 1
     assert queue_body["works"][0]["reasons"] == ["Wrong artist", "Wrong title"]
+    assert flagged.json()["event"]["selected_reasons_explicit"] is True
+    assert legacy.json()["event"]["selected_reasons"] is None
+    assert legacy.json()["event"]["selected_reasons_explicit"] is False
 
-    # Two-axis rating that also omits selected_reasons leaves concerns untouched.
+    # Explicit null selected_reasons via HTTP also preserves existing concerns.
+    explicit_null = client.post(
+        "/works/work-a/rate",
+        json={"rating": 2, "surface": "companion-app", "selected_reasons": None},
+    )
+    assert explicit_null.status_code == 200
+    assert explicit_null.json()["event"]["selected_reasons"] is None
+    assert explicit_null.json()["event"]["selected_reasons_explicit"] is False
+    store.invalidate_ratings_cache()
+    assert client.get("/queues/data-concerns").json()["total"] == 1
+
+    # Two-axis rating that omits selected_reasons leaves concerns untouched.
     omitted_two_axis = client.post(
         "/works/work-a/rate",
         json={"quality": 8, "fit": 8, "surface": "companion-app"},
     )
     assert omitted_two_axis.status_code == 200
     assert omitted_two_axis.json()["event"]["selected_reasons"] is None
+    assert omitted_two_axis.json()["event"]["selected_reasons_explicit"] is False
     store.invalidate_ratings_cache()
     assert client.get("/queues/data-concerns").json()["total"] == 1
 
-    # Already-persisted legacy single-axis event with an empty selected_reasons list
-    # (written before omitted selected_reasons was stored as null) also preserves concerns.
+    # Already-persisted historical legacy single-axis event with an empty selected_reasons
+    # list (written before selected_reasons_explicit existed) preserves concerns.
     store.append_rating(
         {
             "work_id": "work-a",
-            "ts": "2099-01-01T00:00:00+00:00",
+            "ts": _next_ts(),
             "quality": None,
             "fit": None,
             "rating": 2,
@@ -798,8 +823,36 @@ def test_legacy_rating_omitting_selected_reasons_preserves_data_concerns(
     store.invalidate_ratings_cache()
     assert client.get("/queues/data-concerns").json()["total"] == 1
 
-    # Explicit empty selected_reasons on a two-axis rating still clears the concerns.
-    cleared = client.post(
+    # Explicit empty selected_reasons on a new single-axis HTTP rating clears concerns.
+    cleared_legacy = client.post(
+        "/works/work-a/rate",
+        json={
+            "rating": 1,
+            "surface": "companion-app",
+            "selected_reasons": [],
+        },
+    )
+    assert cleared_legacy.status_code == 200
+    assert cleared_legacy.json()["event"]["selected_reasons"] == []
+    assert cleared_legacy.json()["event"]["selected_reasons_explicit"] is True
+    store.invalidate_ratings_cache()
+    assert client.get("/queues/data-concerns").json()["total"] == 0
+    assert client.get("/review").json()["data_concerns"]["count"] == 0
+
+    # Re-flag and verify explicit empty selected_reasons on a two-axis HTTP rating clears.
+    reflagged = client.post(
+        "/works/work-a/rate",
+        json={
+            "quality": 7,
+            "fit": 7,
+            "surface": "companion-app",
+            "selected_reasons": ["data:wrong-date"],
+        },
+    )
+    assert reflagged.status_code == 200
+    assert client.get("/queues/data-concerns").json()["total"] == 1
+
+    cleared_two_axis = client.post(
         "/works/work-a/rate",
         json={
             "quality": 8,
@@ -808,18 +861,9 @@ def test_legacy_rating_omitting_selected_reasons_preserves_data_concerns(
             "selected_reasons": [],
         },
     )
-    assert cleared.status_code == 200
-    # Append the explicit clear after the synthetic future timestamp as well so replay order sees it.
-    store.append_rating(
-        {
-            "work_id": "work-a",
-            "ts": "2099-01-02T00:00:00+00:00",
-            "quality": 8,
-            "fit": 8,
-            "rating": None,
-            "selected_reasons": [],
-        }
-    )
+    assert cleared_two_axis.status_code == 200
+    assert cleared_two_axis.json()["event"]["selected_reasons"] == []
+    assert cleared_two_axis.json()["event"]["selected_reasons_explicit"] is True
     store.invalidate_ratings_cache()
     assert client.get("/queues/data-concerns").json()["total"] == 0
     assert client.get("/review").json()["data_concerns"]["count"] == 0
@@ -933,3 +977,55 @@ def test_malformed_work_id_in_ratings_log_does_not_break_review_or_queues(
     dc_resp = client.get("/queues/data-concerns")
     assert dc_resp.status_code == 200
     assert [row["work_id"] for row in dc_resp.json()["works"]] == ["work-good"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"work_id": "work-shape", "title": "Non-dict artist", "artist": "Plain String"},
+        {"work_id": "work-shape", "title": "Non-dict files", "files": ["unexpected"]},
+        {
+            "work_id": "work-shape",
+            "title": "Non-list variants",
+            "files": {"variants": "not-a-list"},
+        },
+    ],
+    ids=["non-dict-artist", "non-dict-files", "non-list-variants"],
+)
+def test_queue_handles_non_standard_sidecar_field_shapes(
+    queue_env, monkeypatch: pytest.MonkeyPatch, payload: dict
+) -> None:
+    """Sidecars with non-dict artist/files or non-list variants must not 500 /queues/{name}."""
+    client, works, queues_dir = queue_env
+    _stub_empty_gates(monkeypatch)
+    d = works / "work-shape"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "meta.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    (queues_dir / "shapes.json").write_text(
+        json.dumps({"name": "Shapes", "work_ids": ["work-shape"]}),
+        encoding="utf-8",
+    )
+    assert (
+        client.post(
+            "/works/work-shape/rate",
+            json={
+                "quality": 7,
+                "fit": 7,
+                "surface": "companion-app",
+                "selected_reasons": ["data:wrong-title"],
+            },
+        ).status_code
+        == 200
+    )
+
+    for url in ("/queues/data-concerns", "/queues/shapes"):
+        resp = client.get(url)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 1
+        row = body["works"][0]
+        assert row["work_id"] == "work-shape"
+        assert row["artist_name"] == ""
+        assert row["artist_wikidata_q"] == ""
+        assert row["n_variants"] == 0

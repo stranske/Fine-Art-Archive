@@ -3452,6 +3452,7 @@ def rate_work(work_id: str, body: RatingIn) -> dict:
         "dwell_seconds": body.dwell_seconds,
         "reason_code": body.reason_code or None,  # legacy
         "selected_reasons": (list(selected_reasons) if selected_reasons is not None else None),
+        "selected_reasons_explicit": selected_reasons is not None,
         "freetext_by_group": body.freetext_by_group or {},
         "notes": body.notes or None,
     }

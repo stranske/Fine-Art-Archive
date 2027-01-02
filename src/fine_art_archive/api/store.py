@@ -834,9 +834,12 @@ def open_data_concerns() -> dict[str, list[str]] | None:
     Events are applied per work in chronological ``ts`` order:
     - Any event whose ``selected_reasons`` is a list replaces that work's open
       ``data:*`` chips (deselecting one leaves the rest; deselecting all clears
-      the work), except legacy single-axis events (``rating`` set with neither
-      ``quality`` nor ``fit``) carrying an empty ``selected_reasons`` list from
-      callers that omitted chip state.
+      the work), except:
+      - events with ``selected_reasons_explicit`` set to ``False``, and
+      - historical legacy single-axis events (``rating`` set with neither
+        ``quality`` nor ``fit``, and ``selected_reasons_explicit`` not ``True``)
+        carrying an empty ``selected_reasons`` list from callers that omitted
+        chip state before ``None`` was persisted.
     - Events without a ``selected_reasons`` list carry no chip information and
       leave previously open concerns unchanged.
     """
@@ -851,8 +854,12 @@ def open_data_concerns() -> dict[str, list[str]] | None:
             raw_reasons = ev.get("selected_reasons")
             if not isinstance(raw_reasons, list):
                 continue
+            explicit = ev.get("selected_reasons_explicit")
+            if explicit is False:
+                continue
             if (
-                not raw_reasons
+                explicit is not True
+                and not raw_reasons
                 and ev.get("rating") is not None
                 and ev.get("quality") is None
                 and ev.get("fit") is None
