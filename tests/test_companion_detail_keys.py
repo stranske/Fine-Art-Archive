@@ -499,7 +499,7 @@ const fetch = (url, options = {}) => {
     return parsed
 
 
-@pytest.mark.parametrize("detail_timing", ["rendered", "pending", "deferred"])
+@pytest.mark.parametrize("detail_timing", ["rendered", "pending", "between-responses", "deferred"])
 @pytest.mark.parametrize("alpha_body_pending", [False, True], ids=["late-headers", "late-body"])
 def test_reversed_queue_responses_and_late_browse_keep_beta(
     tmp_path: Path, detail_timing: str, alpha_body_pending: bool
@@ -535,7 +535,7 @@ finishQueue("Beta", "beta-first", "beta-second");
 await beta;
 const afterBeta = inspectQueueList();
 const writesAfterBeta = resultsEl.writes;
-if (detailTiming !== "deferred") runAutoOpenTimers();
+if (detailTiming === "rendered" || detailTiming === "pending") runAutoOpenTimers();
 if (detailTiming === "rendered") await finishBetaDetail();
 const timersBeforeLateResponses = autoOpenTimers.length;
 if (alphaBodyPending) {
@@ -547,6 +547,9 @@ await alpha;
 const afterAlpha = inspectQueueList();
 const writesAfterAlpha = resultsEl.writes;
 const timersAfterAlpha = autoOpenTimers.length;
+if (detailTiming === "between-responses") runAutoOpenTimers();
+const requestsBeforeBrowse = [...workRequests];
+const timersBeforeBrowse = autoOpenTimers.length;
 browse.respond(listPayload("Browse", "browse-first"));
 const afterBrowse = inspectQueueList();
 const lateListWrites = {
@@ -555,7 +558,7 @@ const lateListWrites = {
 };
 const lateAutoOpenTimers = {
   alpha: timersAfterAlpha - timersBeforeLateResponses,
-  browse: autoOpenTimers.length - timersAfterAlpha,
+  browse: autoOpenTimers.length - timersBeforeBrowse,
 };
 const searchCanceled = startBrowse("/works").canceled;
 const requestsBeforeDetailFinishes = [...workRequests];
@@ -582,7 +585,7 @@ if (nextDetail) {
 }
 console.log(JSON.stringify({
   afterBeta, afterAlpha, afterBrowse, lateListWrites, lateAutoOpenTimers, searchCanceled,
-  requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
+  requestsBeforeBrowse, requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
   automaticOpens, detail, galleryList, showsGallery, restoredList, showsTable,
   workRequests, afterNext: inspectDetailHtml(),
 }));
@@ -601,9 +604,9 @@ console.log(JSON.stringify({
     assert observed["lateListWrites"] == {"alpha": 0, "browse": 0}
     assert observed["lateAutoOpenTimers"] == {"alpha": 0, "browse": 0}
     assert observed["searchCanceled"] is True
-    assert observed["requestsBeforeDetailFinishes"] == (
-        [] if detail_timing == "deferred" else ["beta-first"]
-    )
+    expected_requests = [] if detail_timing == "deferred" else ["beta-first"]
+    assert observed["requestsBeforeBrowse"] == expected_requests
+    assert observed["requestsBeforeDetailFinishes"] == expected_requests
     assert observed["renderedBeforeDetailFinishes"] == (
         "beta-first" if detail_timing == "rendered" else None
     )
