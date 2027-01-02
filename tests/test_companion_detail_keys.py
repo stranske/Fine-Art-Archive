@@ -534,6 +534,7 @@ const afterBeta = inspectQueueList();
 const writesAfterBeta = resultsEl.writes;
 if (detailTiming !== "deferred") runAutoOpenTimers();
 if (detailTiming === "rendered") await finishBetaDetail();
+const timersBeforeLateResponses = autoOpenTimers.length;
 if (alphaBodyPending) {
   resolveAlphaBody(listPayload("Alpha", "alpha-first"));
 } else {
@@ -542,11 +543,16 @@ if (alphaBodyPending) {
 await alpha;
 const afterAlpha = inspectQueueList();
 const writesAfterAlpha = resultsEl.writes;
+const timersAfterAlpha = autoOpenTimers.length;
 browse.respond(listPayload("Browse", "browse-first"));
 const afterBrowse = inspectQueueList();
 const lateListWrites = {
   alpha: writesAfterAlpha - writesAfterBeta,
   browse: resultsEl.writes - writesAfterAlpha,
+};
+const lateAutoOpenTimers = {
+  alpha: timersAfterAlpha - timersBeforeLateResponses,
+  browse: autoOpenTimers.length - timersAfterAlpha,
 };
 const searchCanceled = startBrowse("/works").canceled;
 const requestsBeforeDetailFinishes = [...workRequests];
@@ -564,7 +570,7 @@ if (nextDetail) {
   await flushMicrotasks();
 }
 console.log(JSON.stringify({
-  afterBeta, afterAlpha, afterBrowse, lateListWrites, searchCanceled,
+  afterBeta, afterAlpha, afterBrowse, lateListWrites, lateAutoOpenTimers, searchCanceled,
   requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
   automaticOpens, detail, workRequests, afterNext: inspectDetailHtml(),
 }));
@@ -581,6 +587,7 @@ console.log(JSON.stringify({
     assert observed["afterAlpha"] == expected
     assert observed["afterBrowse"] == expected
     assert observed["lateListWrites"] == {"alpha": 0, "browse": 0}
+    assert observed["lateAutoOpenTimers"] == {"alpha": 0, "browse": 0}
     assert observed["searchCanceled"] is True
     assert observed["requestsBeforeDetailFinishes"] == (
         [] if detail_timing == "deferred" else ["beta-first"]
