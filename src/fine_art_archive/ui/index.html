@@ -2393,6 +2393,27 @@
       await renderComparePanel(det);
     }
 
+    function compareConflictBanner(conflict) {
+      if (!conflict) return "";
+      const unmigrated = conflict.kind === "unmigrated_checkout_history";
+      const heading = unmigrated
+        ? "Prior comparison picks in the checkout history are not loaded here."
+        : "Competing checkout comparison history is excluded.";
+      const competingCount = typeof conflict.competing_records === "number"
+        ? `${conflict.competing_records} record${conflict.competing_records === 1 ? "" : "s"}`
+        : "existing records";
+      const writeNote = unmigrated
+        ? "New picks made here will be written to a separate active file instead of the checkout file."
+        : "New picks made here will continue writing to the active file while the checkout file stays untouched.";
+      const detail = conflict.competing_path && conflict.active_path
+        ? `Excluded checkout history: <code style="font-size:11px">${acqEsc(conflict.competing_path)}</code> (${acqEsc(competingCount)}). Active history: <code style="font-size:11px">${acqEsc(conflict.active_path)}</code>. ${writeNote}${conflict.env_var ? ` Reconcile manually or set <code>${acqEsc(conflict.env_var)}</code> explicitly.` : ""}`
+        : acqEsc(conflict.message || "A competing comparison history file exists and is not being read.");
+      return `<div id="compare-conflict-banner" role="alert" style="border:2px solid var(--accent,#c00);border-radius:6px;padding:10px;margin:10px 0">
+        <strong>${heading}</strong>
+        <div class="sub" style="margin-top:4px">${detail}</div>
+      </div>`;
+    }
+
     async function renderComparePanel(det) {
       const seq = ++compareRenderSeq;
       const isStillActive = () =>
@@ -2427,6 +2448,7 @@
         return;
       }
       if (!isStillActive()) return;
+      const conflictBanner = compareConflictBanner(next.conflict || sum.conflict);
       const warn = sum.comparable
         ? ""
         : `<p class="sub" style="color:#a33"><strong>Note:</strong> These groups cannot be ranked against each other yet — keep comparing works that bridge separate clusters.</p>`;
@@ -2454,6 +2476,7 @@
       if (!isStillActive()) return;
       det.innerHTML = `<button onclick="closeDetail()">← Back to list</button>
         <h2>Compare</h2>
+        ${conflictBanner}
         <p class="sub">Which of these two do you prefer? Picks feed a Bradley-Terry ranking for the current list or queue.</p>
         ${warn}
         ${progress}
