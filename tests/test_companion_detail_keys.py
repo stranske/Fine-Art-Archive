@@ -501,16 +501,22 @@ const fetch = (url, options = {}) => {
 
 @pytest.mark.parametrize("detail_timing", ["rendered", "pending", "between-responses", "deferred"])
 @pytest.mark.parametrize("alpha_body_pending", [False, True], ids=["late-headers", "late-body"])
+@pytest.mark.parametrize("browse_search", [False, True], ids=["startup-browse", "browse-search"])
 def test_reversed_queue_responses_and_late_browse_keep_beta(
-    tmp_path: Path, detail_timing: str, alpha_body_pending: bool
+    tmp_path: Path, detail_timing: str, alpha_body_pending: bool, browse_search: bool
 ) -> None:
     observed = _run_node_scenario(
         tmp_path,
         "queue-response-order",
         f"const detailTiming = {json.dumps(detail_timing)};\n"
         f"const alphaBodyPending = {json.dumps(alpha_body_pending)};\n"
+        f"const browseSearch = {json.dumps(browse_search)};\n"
         """
-const browse = startBrowse();
+if (browseSearch) {
+  startBrowse().respond(listPayload("Browse", "initial-browse-first"));
+}
+const browse = browseSearch ? startBrowse("/works?q=landscape") : startBrowse();
+const beforeQueueSelection = inspectList();
 const alpha = selectQueue("Alpha");
 let resolveAlphaBody;
 if (alphaBodyPending) {
@@ -584,7 +590,8 @@ if (nextDetail) {
   await flushMicrotasks();
 }
 console.log(JSON.stringify({
-  afterBeta, afterAlpha, afterBrowse, lateListWrites, lateAutoOpenTimers, searchCanceled,
+  beforeQueueSelection, afterBeta, afterAlpha, afterBrowse,
+  lateListWrites, lateAutoOpenTimers, searchCanceled,
   requestsBeforeBrowse, requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
   automaticOpens, detail, galleryList, showsGallery, restoredList, showsTable,
   workRequests, afterNext: inspectDetailHtml(),
@@ -592,6 +599,12 @@ console.log(JSON.stringify({
 """,
     )
 
+    initial_rows = ["initial-browse-first"] if browse_search else []
+    assert observed["beforeQueueSelection"] == {
+        "picker": "",
+        "rows": initial_rows,
+        "queue": initial_rows,
+    }
     expected = {
         "picker": "Beta",
         "labels": ["", "Alpha", "Beta (2)"],
