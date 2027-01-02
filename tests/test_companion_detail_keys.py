@@ -24,8 +24,8 @@ def _extract_detail_runtime() -> str:
             "    // Fetch + render the full per-work rating history into the detail view.",
             "    // ----- URL hash handling: #wid=<id> opens that work on load -----",
         ),
-        ("    function exitQueue() {", "    // Renderer factored out"),
-        ("    function ratingCell(w) {", "  </script>"),
+        ("    function exitQueue() {", "    // ---------------- e-paper playlist"),
+        ("    function toggleGallery() {", "  </script>"),
     )
     parts: list[str] = []
     for start, end in slices:
@@ -427,6 +427,9 @@ const fetch = (url, options = {}) => {
   if (url === "/debug/log") {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
   }
+  if (url === "/dossiers") {
+    return Promise.resolve({ ok: true, json: async () => ({ work_ids: [] }) });
+  }
   if (url.startsWith("/queues/")) {
     const name = decodeURIComponent(url.slice("/queues/".length));
     return new Promise((resolve) => {
@@ -563,6 +566,14 @@ if (detailTiming !== "rendered") await finishBetaDetail();
 const automaticOpens = [...workRequests];
 const detail = inspectDetailHtml();
 
+toggleGallery();
+await flushMicrotasks();
+const galleryList = inspectQueueList();
+const showsGallery = resultsEl.innerHTML.includes('<div class="gallery">');
+toggleGallery();
+const restoredList = inspectQueueList();
+const showsTable = resultsEl.innerHTML.includes("<table>");
+
 nextWork();
 const nextDetail = pendingWorkFetches.get("beta-second")?.shift();
 if (nextDetail) {
@@ -572,7 +583,8 @@ if (nextDetail) {
 console.log(JSON.stringify({
   afterBeta, afterAlpha, afterBrowse, lateListWrites, lateAutoOpenTimers, searchCanceled,
   requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
-  automaticOpens, detail, workRequests, afterNext: inspectDetailHtml(),
+  automaticOpens, detail, galleryList, showsGallery, restoredList, showsTable,
+  workRequests, afterNext: inspectDetailHtml(),
 }));
 """,
     )
@@ -601,6 +613,10 @@ console.log(JSON.stringify({
     assert observed["detail"]["imgSrc"] == "/works/beta-first/image?max=1600"
     assert observed["detail"]["posText"] == "1 of 2"
     assert observed["detail"]["nextDisabled"] is False
+    assert observed["showsGallery"] is True
+    assert observed["galleryList"] == expected
+    assert observed["showsTable"] is True
+    assert observed["restoredList"] == expected
     assert observed["workRequests"] == ["beta-first", "beta-second"]
     assert observed["afterNext"]["renderedWorkId"] == "beta-second"
     assert observed["afterNext"]["posText"] == "2 of 2"
