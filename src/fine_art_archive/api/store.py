@@ -562,6 +562,8 @@ def acquisitions_since_epoch(epoch: str | None = None) -> list[dict]:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if not isinstance(meta, dict):
+            continue
         acquired_at = _first_history_ts(meta)
         if not acquired_at or acquired_at < cutoff:
             continue
@@ -832,9 +834,11 @@ def open_data_concerns() -> dict[str, list[str]] | None:
     Events are applied per work in chronological ``ts`` order:
     - Any event whose ``selected_reasons`` is a list replaces that work's open
       ``data:*`` chips (deselecting one leaves the rest; deselecting all clears
-      the work).
-    - Legacy events without a ``selected_reasons`` list carry no chip
-      information and leave previously open concerns unchanged.
+      the work), except legacy single-axis events (``rating`` set with neither
+      ``quality`` nor ``fit``) carrying an empty ``selected_reasons`` list from
+      callers that omitted chip state.
+    - Events without a ``selected_reasons`` list carry no chip information and
+      leave previously open concerns unchanged.
     """
     by_work = _ratings_by_work()
     if _RATINGS_UNREADABLE or _RATINGS_CORRUPT_LINES > 0:
@@ -846,6 +850,13 @@ def open_data_concerns() -> dict[str, list[str]] | None:
         for ev in events:
             raw_reasons = ev.get("selected_reasons")
             if not isinstance(raw_reasons, list):
+                continue
+            if (
+                not raw_reasons
+                and ev.get("rating") is not None
+                and ev.get("quality") is None
+                and ev.get("fit") is None
+            ):
                 continue
             open_chips = list(
                 dict.fromkeys(

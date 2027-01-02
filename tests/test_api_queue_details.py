@@ -732,3 +732,204 @@ global.fetch = async (url) => {
         "/queues/data-concerns",
         "/queues/data-concerns",
     ]
+
+
+def test_legacy_rating_omitting_selected_reasons_preserves_data_concerns(
+    queue_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Posting a rating without selected_reasons must not silently clear open data concerns."""
+    client, works, _ = queue_env
+    _stub_empty_gates(monkeypatch)
+    _write_work(works, "work-a", title="Work A")
+
+    flagged = client.post(
+        "/works/work-a/rate",
+        json={
+            "quality": 7,
+            "fit": 7,
+            "surface": "companion-app",
+            "selected_reasons": ["data:wrong-artist", "data:wrong-title"],
+        },
+    )
+    assert flagged.status_code == 200
+    assert client.get("/queues/data-concerns").json()["total"] == 1
+
+    # Supported legacy single-axis rating that omits selected_reasons.
+    legacy = client.post(
+        "/works/work-a/rate",
+        json={"rating": 1, "surface": "companion-app"},
+    )
+    assert legacy.status_code == 200
+    assert legacy.json()["event"]["selected_reasons"] is None
+
+    store.invalidate_ratings_cache()
+    assert client.get("/review").json()["data_concerns"]["count"] == 1
+    picker_entry = next(
+        q for q in client.get("/queues").json()["queues"] if q["key"] == "data-concerns"
+    )
+    assert picker_entry["n_works"] == 1
+    queue_body = client.get("/queues/data-concerns").json()
+    assert queue_body["total"] == 1
+    assert queue_body["works"][0]["reasons"] == ["Wrong artist", "Wrong title"]
+
+    # Two-axis rating that also omits selected_reasons leaves concerns untouched.
+    omitted_two_axis = client.post(
+        "/works/work-a/rate",
+        json={"quality": 8, "fit": 8, "surface": "companion-app"},
+    )
+    assert omitted_two_axis.status_code == 200
+    assert omitted_two_axis.json()["event"]["selected_reasons"] is None
+    store.invalidate_ratings_cache()
+    assert client.get("/queues/data-concerns").json()["total"] == 1
+
+    # Already-persisted legacy single-axis event with an empty selected_reasons list
+    # (written before omitted selected_reasons was stored as null) also preserves concerns.
+    store.append_rating(
+        {
+            "work_id": "work-a",
+            "ts": "2099-01-01T00:00:00+00:00",
+            "quality": None,
+            "fit": None,
+            "rating": 2,
+            "reason_code": "love_it",
+            "selected_reasons": [],
+        }
+    )
+    store.invalidate_ratings_cache()
+    assert client.get("/queues/data-concerns").json()["total"] == 1
+
+    # Explicit empty selected_reasons on a two-axis rating still clears the concerns.
+    cleared = client.post(
+        "/works/work-a/rate",
+        json={
+            "quality": 8,
+            "fit": 8,
+            "surface": "companion-app",
+            "selected_reasons": [],
+        },
+    )
+    assert cleared.status_code == 200
+    # Append the explicit clear after the synthetic future timestamp as well so replay order sees it.
+    store.append_rating(
+        {
+            "work_id": "work-a",
+            "ts": "2099-01-02T00:00:00+00:00",
+            "quality": 8,
+            "fit": 8,
+            "rating": None,
+            "selected_reasons": [],
+        }
+    )
+    store.invalidate_ratings_cache()
+    assert client.get("/queues/data-concerns").json()["total"] == 0
+    assert client.get("/review").json()["data_concerns"]["count"] == 0
+
+
+@pytest.mark.parametrize("mode", ["corrupt-json", "invalid-utf8", "non-object-json", "directory"])
+def test_malformed_flagged_sidecar_does_not_break_review_or_queues(
+    queue_env, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """One malformed flagged sidecar must not 500 GET /review, /queues, or /queues/data-concerns."""
+    client, works, queues_dir = queue_env
+    _stub_empty_gates(monkeypatch)
+    _write_work(works, "work-good", title="Good Work", artist={"name": "Artist Good"})
+    _write_work(works, "work-bad", title="Bad Work", artist={"name": "Artist Bad"})
+
+    assert (
+        client.post(
+            "/works/work-good/rate",
+            json={
+                "quality": 8,
+                "fit": 7,
+                "surface": "companion-app",
+                "selected_reasons": ["data:wrong-title"],
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/works/work-bad/rate",
+            json={
+                "quality": 6,
+                "fit": 5,
+                "surface": "companion-app",
+                "selected_reasons": ["data:wrong-artist"],
+            },
+        ).status_code
+        == 200
+    )
+
+    bad_meta = works / "work-bad" / "meta.json"
+    if mode == "corrupt-json":
+        bad_meta.write_text("{truncated json", encoding="utf-8")
+    elif mode == "invalid-utf8":
+        bad_meta.write_bytes(b"\xff\xfe\x00")
+    elif mode == "non-object-json":
+        bad_meta.write_text('["not-a-dict"]', encoding="utf-8")
+    else:
+        bad_meta.unlink()
+        bad_meta.mkdir()
+
+    # Also ensure a file-backed queue referencing the malformed sidecar stays healthy.
+    (queues_dir / "mixed.json").write_text(
+        json.dumps({"name": "Mixed", "work_ids": ["work-good", "work-bad"]}),
+        encoding="utf-8",
+    )
+    store.invalidate_ratings_cache()
+
+    review_resp = client.get("/review")
+    assert review_resp.status_code == 200
+    dc = review_resp.json()["data_concerns"]
+    assert dc["available"] is True
+    assert dc["count"] == 1
+    assert dc["blocking"] is False
+    assert dc["note"] == "1 flagged sidecar could not be read"
+
+    queues_resp = client.get("/queues")
+    assert queues_resp.status_code == 200
+    picker_entry = next(q for q in queues_resp.json()["queues"] if q["key"] == "data-concerns")
+    assert picker_entry["available"] is True
+    assert picker_entry["n_works"] == 1
+
+    dc_queue_resp = client.get("/queues/data-concerns")
+    assert dc_queue_resp.status_code == 200
+    dc_body = dc_queue_resp.json()
+    assert dc_body["total"] == 1
+    assert [row["work_id"] for row in dc_body["works"]] == ["work-good"]
+    assert dc_body["works"][0]["reasons"] == ["Wrong title"]
+
+    mixed_resp = client.get("/queues/mixed")
+    assert mixed_resp.status_code == 200
+    assert [row["work_id"] for row in mixed_resp.json()["works"]] == ["work-good"]
+
+
+def test_malformed_work_id_in_ratings_log_does_not_break_review_or_queues(
+    queue_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path-escaping work_id in ratings_log.jsonl must not 500 /review or /queues."""
+    client, works, _ = queue_env
+    _stub_empty_gates(monkeypatch)
+    _write_work(works, "work-good", title="Good Work")
+
+    store.append_rating(
+        {
+            "work_id": "../escape",
+            "ts": "2026-10-01T00:00:00Z",
+            "selected_reasons": ["data:wrong-file"],
+        }
+    )
+    store.append_rating(
+        {
+            "work_id": "work-good",
+            "ts": "2026-10-02T00:00:00Z",
+            "selected_reasons": ["data:wrong-title"],
+        }
+    )
+    store.invalidate_ratings_cache()
+
+    assert client.get("/review").status_code == 200
+    assert client.get("/queues").status_code == 200
+    dc_resp = client.get("/queues/data-concerns")
+    assert dc_resp.status_code == 200
+    assert [row["work_id"] for row in dc_resp.json()["works"]] == ["work-good"]
