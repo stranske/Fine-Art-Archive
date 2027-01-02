@@ -539,10 +539,19 @@ const renderedBeforeDetailFinishes = inspectDetailHtml().renderedWorkId;
 
 runAutoOpenTimers();
 if (detailTiming !== "rendered") await finishBetaDetail();
+const automaticOpens = [...workRequests];
+const detail = inspectDetailHtml();
+
+nextWork();
+const nextDetail = pendingWorkFetches.get("beta-second")?.shift();
+if (nextDetail) {
+  nextDetail.resolve({ ok: true, json: async () => makeWorkPayload("beta-second") });
+  await flushMicrotasks();
+}
 console.log(JSON.stringify({
   afterBeta, afterAlpha, afterBrowse, searchCanceled,
   requestsBeforeDetailFinishes, renderedBeforeDetailFinishes,
-  workRequests, detail: inspectDetailHtml(),
+  automaticOpens, detail, workRequests, afterNext: inspectDetailHtml(),
 }));
 """,
     )
@@ -563,11 +572,15 @@ console.log(JSON.stringify({
     assert observed["renderedBeforeDetailFinishes"] == (
         "beta-first" if detail_timing == "rendered" else None
     )
-    assert observed["workRequests"] == ["beta-first"]
+    assert observed["automaticOpens"] == ["beta-first"]
     assert observed["detail"]["detailOpen"] is True
     assert observed["detail"]["renderedWorkId"] == "beta-first"
     assert observed["detail"]["imgSrc"] == "/works/beta-first/image?max=1600"
     assert observed["detail"]["posText"] == "1 of 2"
+    assert observed["detail"]["nextDisabled"] is False
+    assert observed["workRequests"] == ["beta-first", "beta-second"]
+    assert observed["afterNext"]["renderedWorkId"] == "beta-second"
+    assert observed["afterNext"]["posText"] == "2 of 2"
 
 
 def test_new_queue_and_manual_open_invalidate_deferred_queue_opens(tmp_path: Path) -> None:
